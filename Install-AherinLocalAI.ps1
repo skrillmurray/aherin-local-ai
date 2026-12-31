@@ -267,7 +267,7 @@ function Get-ShineRow([string]$Row, [int]$Y, [int]$Rows, [double]$Band) {
     for ($x = 0; $x -lt $Row.Length; $x += 3) {
         $piece = $Row.Substring($x, [Math]::Min(3, $Row.Length - $x))
         if (-not $piece.Trim()) { [void]$sb.Append($piece); continue }
-        $glow = [Math]::Max(0, 1 - [Math]::Abs($x + $Y - $Band) / 9)
+        $glow = [Math]::Max(0.0, 1.0 - [Math]::Abs($x + $Y - $Band) / 9)
         $c = @(for ($i = 0; $i -lt 3; $i++) { [int]($base[$i] + (255 - $base[$i]) * $glow) })
         [void]$sb.Append("$Esc[38;2;$($c[0]);$($c[1]);$($c[2])m$piece")
     }
@@ -326,7 +326,7 @@ function Caution([string]$T) { Say ('    ' + (Paint '!' $Warn -Bold) + ' ' + (Pa
 
 # The parts of a progress line, kept shorter than the window: a line that wraps can't be redrawn.
 function Get-BarText([double]$Fraction, [string]$Text, [int]$Width) {
-    $Fraction = [Math]::Max(0, [Math]::Min(1, $Fraction))
+    $Fraction = [Math]::Max(0.0, [Math]::Min(1.0, $Fraction))   # 0.0, not 0: whole numbers would round it
     $tail = ' {0,3}%  {1}' -f [int][Math]::Floor($Fraction * 100), $Text
     $room = $Width - 5   # the margin, and a free last column
     $n = [Math]::Min(34, $room - $tail.Length)
