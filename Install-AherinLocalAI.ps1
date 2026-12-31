@@ -632,6 +632,10 @@ if ($Stop) {
     Write-Host 'Stopped.'; exit 0
 }
 $ErrorActionPreference = 'Stop'
+# Pi runs commands through Git Bash. Its own copy, or one installed for one user only, isn't found without this.
+foreach ($git in "$env:ProgramFiles\Git", "$env:USERPROFILE\.pi\agent\win-git-bash", "$env:LOCALAPPDATA\Programs\Git") {
+    if (Test-Path -LiteralPath "$git\bin\bash.exe") { $env:Path = "$git\bin;$git\cmd;$env:Path"; break }
+}
 # Without a key, any web page open on this PC could use the server.
 $env:LLAMA_API_KEY = [IO.File]::ReadAllText("$dir\api-key.txt").Trim()
 function Test-Up { try { return @((Invoke-RestMethod "http://127.0.0.1:$port/v1/models" -TimeoutSec 3 -Headers @{ Authorization = "Bearer $env:LLAMA_API_KEY" }).data | ForEach-Object { $_.id }) -contains $model } catch { return $false } }
@@ -770,6 +774,8 @@ function Invoke-Deployment {
         if (-not (Get-Command pi -ErrorAction SilentlyContinue)) { throw 'Pi was not installed. Its messages above say why. Run this again afterwards.' }
     }
     Ok 'Pi is ready'
+    $bash = @("$env:ProgramFiles\Git", "$env:USERPROFILE\.pi\agent\win-git-bash", "$env:LOCALAPPDATA\Programs\Git") | Where-Object { Test-Path -LiteralPath "$_\bin\bash.exe" }
+    if (-not $bash) { Caution 'Git Bash was not found. Pi can chat, but needs it to run commands. To add it: winget install Git.Git' }
     $roam = Install-Roam $dir
     foreach ($f in $pick.Files) {
         Get-ModelFile "https://huggingface.co/$($f.Repo)/resolve/$($f.Commit)/$($f.Path)" (Join-Path $modelDir (Split-Path $f.Path -Leaf)) $f.Size $f.Sha

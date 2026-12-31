@@ -13,7 +13,8 @@ You need Windows 10 (1809) or 11, 64-bit, and room for the model (1 to 32 GB).
 1. Download this project (**Code → Download ZIP**) and unpack it.
 2. Double-click **Install-AherinLocalAI.cmd**.
 3. Press Enter to take the recommended model, or type a number for another. Nothing changes until you say yes.
-4. When it finishes, open **Pi** on your desktop. Pi Roam opens in your browser, already signed in.
+4. If Pi's installer asks about Git Bash, press Enter to accept. Pi needs it to run commands.
+5. When it finishes, open **Pi** on your desktop. Pi Roam opens in your browser, already signed in.
 
 Prefer one command? Paste this into PowerShell instead of steps 1 and 2:
 

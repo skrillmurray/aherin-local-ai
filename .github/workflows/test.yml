@@ -44,14 +44,8 @@ jobs:
           cmd /c "npm install --no-audit --no-fund playwright-core@1 2>&1"
           $link = powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\Start-Pi.ps1" -ShowLink | Select-Object -Last 1
           if ($link -notmatch '^http://127\.0\.0\.1:99\d\d/') { throw 'No sign-in link' }
-          node roam-chat.mjs $link "$test\roam.png"
+          node roam-chat.mjs $link "$test\roam.png" PiWork
           if ($LASTEXITCODE) { Get-Content "$env:LOCALAPPDATA\PiLocal\Roam\logs\server.log" -Tail 40; exit 1 }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: roam-page
-          path: ${{ runner.temp }}/browser/roam.png
-          if-no-files-found: ignore
       - name: Second run reuses what is there
         timeout-minutes: 8
         shell: cmd
@@ -64,3 +58,21 @@ jobs:
           Start-Sleep 2
           $left = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir) } | ForEach-Object { $_.CommandLine }
           if ($left) { $left; throw 'Something is still running' }
+      - name: Pi Roam runs commands with Pi's own Git Bash
+        shell: powershell
+        run: |
+          $dir = "$env:RUNNER_TEMP\Local AI"; $test = "$env:RUNNER_TEMP\browser"; $own = "$env:USERPROFILE\.pi\agent\win-git-bash"
+          New-Item -ItemType Directory -Force (Split-Path $own) | Out-Null
+          Move-Item "$env:ProgramFiles\Git" $own
+          try {
+            Set-Location $test
+            $link = powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\Start-Pi.ps1" -ShowLink | Select-Object -Last 1
+            node roam-chat.mjs $link "$test\own-git-bash.png" PiWork; $code = $LASTEXITCODE
+          } finally { $ErrorActionPreference = 'Continue'; & "$dir\Start-Pi.ps1" -Stop; Move-Item $own "$env:ProgramFiles\Git" }
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: roam-page
+          path: ${{ runner.temp }}/browser/*.png
+          if-no-files-found: ignore
