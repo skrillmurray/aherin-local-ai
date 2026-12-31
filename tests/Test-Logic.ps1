@@ -52,6 +52,11 @@ Check 'No brand in the settings' (((Get-PiModels $m 9931 16384) + (Get-Preset $m
 $icon = Join-Path ([IO.Path]::GetTempPath()) 'pi-test'; [IO.File]::WriteAllBytes("$icon.png", [byte[]](137, 80, 78, 71, 1, 2, 3))
 New-PngIcon "$icon.png" "$icon.ico" 192; $b = [IO.File]::ReadAllBytes("$icon.ico"); Remove-Item "$icon.png", "$icon.ico"
 Check 'Icon file' "$($b.Length) $($b[2]) $($b[6]) $($b[14]) $($b[18]) $($b[22])" '29 1 192 7 22 137'
+foreach ($w in 40, 60, 80, 81, 120, 200) {
+    $bar = Get-BarText 1 '100.0/100.0 GB  1,000 MB/s  99:59:59 left' $w
+    Check "Bar fits a window $w wide" (($bar.Full.Length + $bar.Rest.Length + $bar.Tail.Length + 4) -lt $w) $true
+}
+$bar = Get-BarText 0.5 'x' 120; Check 'Half a bar' "$($bar.Full.Length) $($bar.Rest.Length)" '17 17'
 Check 'Node pin' ($Node.Sha -match '^[0-9a-f]{64}$') $true
 
 if ($WritePresets) {
@@ -68,6 +73,9 @@ if ($Network) {
     Remove-Item "$f.verified"; $b = [IO.File]::ReadAllBytes($f); $b[5] = $b[5] -bxor 1; [IO.File]::WriteAllBytes($f, $b)
     $caught = $false; try { Get-ModelFile $u $f $size $sha } catch { $caught = $true }
     Check 'Damaged file refused' $caught $true; Check 'Damaged file deleted' ((Test-Path $f) -or (Test-Path "$f.part")) $false
+    $slow = Join-Path $dir 'slow'; $p = Start-Process curl -PassThru -ArgumentList "--silent --location --limit-rate 100k --output `"$slow`" $u"; $null = $p.Handle
+    $seen = @(for ($i = 0; $i -lt 6; $i++) { Start-Sleep 1; Get-OpenLength $slow }); $p.WaitForExit()
+    Check 'A running download is seen to grow' ($seen[5] -gt $seen[2] -and $seen[2] -gt 0) $true
     Remove-Item $dir -Recurse
 }
 ''; if ($Script:failed) { "$($Script:failed) failed"; exit 1 }; 'All passed'

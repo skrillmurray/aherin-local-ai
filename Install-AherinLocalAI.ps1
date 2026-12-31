@@ -324,17 +324,26 @@ function Row([string]$Key, [string]$Value, [int[]]$Color = $Ice) { Say ('    ' +
 function Ok([string]$T) { Say ('    ' + (Paint ([string][char]0x25CF) $Good) + ' ' + (Paint $T $Ice)) }
 function Caution([string]$T) { Say ('    ' + (Paint '!' $Warn -Bold) + ' ' + (Paint $T $Warn)) }
 
+# The parts of a progress line, kept shorter than the window: a line that wraps can't be redrawn.
+function Get-BarText([double]$Fraction, [string]$Text, [int]$Width) {
+    $Fraction = [Math]::Max(0, [Math]::Min(1, $Fraction))
+    $tail = ' {0,3}%  {1}' -f [int][Math]::Floor($Fraction * 100), $Text
+    $room = $Width - 5   # the margin, and a free last column
+    $n = [Math]::Min(34, $room - $tail.Length)
+    if ($n -lt 10) { $n = 10; $tail = $tail.Substring(0, [Math]::Max(0, [Math]::Min($tail.Length, $room - $n))) }
+    $full = [int][Math]::Floor($Fraction * $n)
+    return [pscustomobject]@{ Full = ([string][char]0x2588) * $full; Rest = ([string][char]0x2591) * ($n - $full); Tail = $tail }
+}
 function Show-Bar([double]$Fraction, [string]$Text) {
-    $Fraction = [Math]::Max(0, [Math]::Min(1, $Fraction)); $n = 34; $full = [int][Math]::Floor($Fraction * $n)
     if (-not $Script:Fancy) { return }
+    $w = 80; try { if ([Console]::WindowWidth -ge 20) { $w = [Console]::WindowWidth } } catch { }
+    $bar = Get-BarText $Fraction $Text $w
     $sb = New-Object Text.StringBuilder
-    for ($i = 0; $i -lt $n; $i++) {
-        if ($i -lt $full) {
-            $t = $i / $n; $c = @(for ($k = 0; $k -lt 3; $k++) { [int]($Blue[$k] + ($White[$k] - $Blue[$k]) * $t) })
-            [void]$sb.Append((Paint ([string][char]0x2588) $c))
-        } else { [void]$sb.Append((Paint ([string][char]0x2591) $Dim)) }
+    for ($i = 0; $i -lt $bar.Full.Length; $i++) {
+        $t = $i / 34; $c = @(for ($k = 0; $k -lt 3; $k++) { [int]($Blue[$k] + ($White[$k] - $Blue[$k]) * $t) })
+        [void]$sb.Append((Paint $bar.Full.Substring($i, 1) $c))
     }
-    [Console]::Write("`r$Esc[2K    $sb $(Paint ('{0,4:P0}' -f $Fraction) $White) $(Paint $Text $Dim)")
+    [Console]::Write("`r$Esc[2K    $sb$(Paint $bar.Rest $Dim)$(Paint $bar.Tail $White)")
 }
 function Clear-Bar { if ($Script:Fancy) { [Console]::Write("`r$Esc[2K") } }
 
@@ -424,7 +433,9 @@ function Update-SessionPath {
 # Runs an official installer in a PowerShell of its own, so it can't end this one.
 function Invoke-OfficialInstaller([string]$Url) {
     Say ('    ' + (Paint "Running $Url" $Dim))
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; irm $Url | iex" | Out-Host
+    # Straight to this window, not through a pipe: that would hide its progress and its questions.
+    $p = Start-Process powershell.exe -NoNewWindow -PassThru -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; irm $Url | iex`""
+    $null = $p.Handle; $p.WaitForExit()
     Update-SessionPath
 }
 
