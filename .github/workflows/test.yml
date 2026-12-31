@@ -14,6 +14,13 @@ jobs:
       - name: Check only, in Windows PowerShell 5.1
         shell: cmd
         run: powershell -NoProfile -ExecutionPolicy Bypass -File Install-AherinLocalAI.ps1 -CheckOnly
+      - name: One-line install, check only
+        shell: powershell
+        run: |
+          $out = & ([scriptblock]::Create((Get-Content install.ps1 -Raw))) -CheckOnly | Out-String
+          $out
+          if ($LASTEXITCODE -or $out -notmatch 'Nothing was changed') { throw 'The one-liner did not run the check' }
+          exit 0
   install:
     runs-on: windows-latest
     timeout-minutes: 30

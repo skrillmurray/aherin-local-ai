@@ -10,22 +10,22 @@ Turn a Windows gaming PC into a private AI workstation. The installer looks at y
 
 You need Windows 10 (1809) or 11, 64-bit, and room for the model (1 to 32 GB).
 
-1. Download this project (**Code → Download ZIP**) and unpack it.
-2. Double-click **Install-AherinLocalAI.cmd**.
-3. Press Enter to take the recommended model, or type a number for another. Nothing changes until you say yes.
-4. If Pi's installer asks about Git Bash, press Enter to accept. Pi needs it to run commands.
-5. When it finishes, open **Pi** on your desktop. Pi Roam opens in your browser, already signed in.
+1. Open PowerShell from the Start menu and paste this:
 
-Prefer one command? Paste this into PowerShell instead of steps 1 and 2:
+   ```powershell
+   iwr -useb https://raw.githubusercontent.com/skrillmurray/aherin-local-ai/main/install.ps1 | iex
+   ```
+
+2. Press Enter to take the recommended model, or type a number for another. Nothing is installed until you say yes.
+3. If Pi's installer asks about Git Bash, press Enter to accept. Pi needs it to run commands.
+4. When it finishes, open **Pi** on your desktop. Pi Roam opens in your browser, already signed in.
+
+Prefer to look first? Download this project (**Code → Download ZIP**), unpack it and double-click **Install-AherinLocalAI.cmd**.
+
+To see what it would do without changing anything:
 
 ```powershell
-irm https://raw.githubusercontent.com/skrillmurray/aherin-local-ai/main/Install-AherinLocalAI.ps1 -OutFile "$env:TEMP\Install-AherinLocalAI.ps1"; powershell -ExecutionPolicy Bypass -File "$env:TEMP\Install-AherinLocalAI.ps1"
-```
-
-To see what it would do without changing anything, open PowerShell in the folder and run:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\Install-AherinLocalAI.ps1 -CheckOnly
+& ([scriptblock]::Create((iwr -useb https://raw.githubusercontent.com/skrillmurray/aherin-local-ai/main/install.ps1))) -CheckOnly
 ```
 
 > [!WARNING]
