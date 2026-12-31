@@ -93,6 +93,26 @@ $Catalog = @(
            @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 11520258240
               Path = 'UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf'
               Sha = '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4' }) }
+    @{ Id = 'qwen4-35b-abliterated-q4'; Name = 'Qwen4 35B abliterated, 4-bit'; Family = 'qwen4'; Test = 'n/a'
+       Vram = 7.5; Ram = 30; NoCard = 999; PickVram = 999; PickRam = 999
+       Note = 'Changed by SC117, not by Qwen, to refuse far less.'
+       Files = @(
+           @{ Repo = 'SC117/Qwen4-35B-A3B-abliterated-UD-GGUF'; Commit = 'b54d403283ee53ad944207ef271b902c9ee4799e'; Size = 20516282464
+              Path = 'UD-IQ4_XS/Qwen4-35B-A3B-abliterated-UD-IQ4_XS-00001-of-00002.gguf'
+              Sha = '7cfc30e5159a67346061c2084cf4e65f068b2b0ad17c12f255903767acdf317f' },
+           @{ Repo = 'SC117/Qwen4-35B-A3B-abliterated-UD-GGUF'; Commit = 'b54d403283ee53ad944207ef271b902c9ee4799e'; Size = 11520258240
+              Path = 'UD-IQ4_XS/Qwen4-35B-A3B-abliterated-UD-IQ4_XS-00002-of-00002.gguf'
+              Sha = '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4' }) }
+    @{ Id = 'qwen4-35b-abliterated-q2'; Name = 'Qwen4 35B abliterated, 2-bit'; Family = 'qwen4'; Test = 'n/a'
+       Vram = 7.5; Ram = 15; NoCard = 999; PickVram = 999; PickRam = 999
+       Note = 'Changed by SC117, not by Qwen, to refuse far less. Less precise.'
+       Files = @(
+           @{ Repo = 'SC117/Qwen4-35B-A3B-abliterated-UD-GGUF'; Commit = 'b54d403283ee53ad944207ef271b902c9ee4799e'; Size = 12999819360
+              Path = 'UD-IQ2_XS/Qwen4-35B-A3B-abliterated-UD-IQ2_XS-00001-of-00002.gguf'
+              Sha = 'ada8fa5ac4ee0bd63a40026d8f85ca94ed90a6b63a195d634783d03918bc8f01' },
+           @{ Repo = 'SC117/Qwen4-35B-A3B-abliterated-UD-GGUF'; Commit = 'b54d403283ee53ad944207ef271b902c9ee4799e'; Size = 11520258240
+              Path = 'UD-IQ2_XS/Qwen4-35B-A3B-abliterated-UD-IQ2_XS-00002-of-00002.gguf'
+              Sha = '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4' }) }
     @{ Id = 'nanbeige-3b-q6'; Name = 'Nanbeige4.3 3B, 6-bit'; Family = 'nanbeige'; Test = '9.6%'
        Vram = 7.5; Ram = 7; NoCard = 15; PickVram = 11; PickRam = 7
        Note = 'Small and precise, with a draft model for speed.'
@@ -457,7 +477,16 @@ function Find-LocalCopy([string]$Name, [long]$Size, [string[]]$Folders) {
     }
     return ''
 }
-# Uses another app's copy if its checksum is right. On the same drive this takes no extra space.
+# The same file from another model of ours: the Qwen4 versions share a big one.
+function Find-OwnCopy([string]$Folder, [string]$Sha, [long]$Size) {
+    if (-not (Test-Path -LiteralPath $Folder)) { return '' }
+    foreach ($mark in @(Get-ChildItem -LiteralPath $Folder -Recurse -File -Filter '*.verified')) {
+        $file = $mark.FullName -replace '\.verified$', ''
+        if ([IO.File]::ReadAllText($mark.FullName).Trim() -eq $Sha -and (Get-OpenLength $file) -eq $Size) { return $file }
+    }
+    return ''
+}
+# Uses another copy if its checksum is right. On the same drive this takes no extra space.
 function Use-LocalCopy([string]$Source, [string]$Target, [string]$Sha) {
     try {
         if ((Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash -ne $Sha) { return $false }
@@ -814,7 +843,8 @@ function Invoke-Deployment {
     foreach ($f in $pick.Files) {
         $t = Join-Path $modelDir (Split-Path $f.Path -Leaf); $got = [Math]::Max((Get-OpenLength $t), (Get-OpenLength "$t.part"))
         if ($got -lt $f.Size) {
-            $copy = Find-LocalCopy (Split-Path $f.Path -Leaf) $f.Size $folders
+            $copy = Find-OwnCopy (Join-Path $dir 'models') $f.Sha $f.Size
+            if (-not $copy) { $copy = Find-LocalCopy (Split-Path $f.Path -Leaf) $f.Size $folders }
             if ($copy) { $copies[$t] = $copy; if ([IO.Path]::GetPathRoot($copy) -eq [IO.Path]::GetPathRoot($t)) { $got = $f.Size } }
         }
         $have += $got / 1GB
@@ -826,7 +856,7 @@ function Invoke-Deployment {
 
     Section 3 'Deployment plan'
     Row 'Model' ('{0}, {1:N1} GB' -f $pick.Name, ($sizeGB * 1GB / 1e9)) $White
-    if ($copies.Count) { Row 'Reusing' "$($copies.Count) of $(@($pick.Files).Count) model files that another app already downloaded" $Good }
+    if ($copies.Count) { Row 'Reusing' "$($copies.Count) of $(@($pick.Files).Count) model files that are already on this PC" $Good }
     elseif ($have -ge $sizeGB - 0.001) { Row 'Download' 'None, the model is already here' $Good }
     elseif ($have -gt 0.01) { Row 'Download' ('Continues: {0:N1} GB of {1:N1} GB is here' -f ($have * 1GB / 1e9), ($sizeGB * 1GB / 1e9)) $Good }
     Row 'Saved in' ('{0} ({1:N0} GB free)' -f $dir, $free)

@@ -66,6 +66,10 @@ Check 'Reuses it' (Use-LocalCopy "$lm/a.gguf" "$box/ours/a.gguf" $sha) $true
 Check 'Same content, marked as verified' "$([IO.File]::ReadAllText("$box/ours/a.gguf")) $(Test-Path "$box/ours/a.gguf.verified")" 'same bytes True'
 Check 'Refuses different content' "$(Use-LocalCopy "$lm/a.gguf" "$box/ours/b.gguf" ('0' * 64)) $(Test-Path "$box/ours/b.gguf")" 'False False'
 Remove-Item "$box/ours/a.gguf"; Check 'The other app keeps its file' (Test-Path "$lm/a.gguf") $true
+Write-Text "$box/ours/x.gguf" 'same bytes'; Write-Text "$box/ours/x.gguf.verified" "$sha`n"
+Check 'Finds our own file under another name' (Find-OwnCopy "$box/ours" $sha 10) (Get-Item "$box/ours/x.gguf").FullName
+Check 'Not when it is incomplete' (Find-OwnCopy "$box/ours" $sha 11) ''
+foreach ($id in 'qwen4-35b-abliterated-q4', 'qwen4-35b-abliterated-q2') { Check "$id is offered on 8 GB, never picked" "$(@(Get-Options 7.95 31.6 | ForEach-Object { $_.Id }) -contains $id) $(@($Catalog | Where-Object { $_.Id -eq $id })[0].PickVram)" 'True 999' }
 Check 'No earlier install' (Get-InstalledModel "$box/ours") ''
 Write-Text "$box/ours/models.ini" "version = 1`n`n[nanbeige-3b-q4]`nload-on-startup = true`n"
 Check 'Finds the earlier install' (Get-InstalledModel "$box/ours") 'nanbeige-3b-q4'
