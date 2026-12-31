@@ -30,6 +30,14 @@ jobs:
         timeout-minutes: 10
         shell: cmd
         run: powershell -NoProfile -ExecutionPolicy Bypass -File Install-AherinLocalAI.ps1 -Yes -Model qwen3.5-0.8b-q8 -InstallDir "%RUNNER_TEMP%\Local AI" -Verbose
+      - name: The runtime from Microsoft installs
+        timeout-minutes: 4
+        shell: powershell
+        run: |
+          $ast = [Management.Automation.Language.Parser]::ParseFile("$PWD\Install-AherinLocalAI.ps1", [ref]$null, [ref]$null)
+          foreach ($n in $ast.EndBlock.Statements) { if ($n -is [Management.Automation.Language.FunctionDefinitionAst] -or $n.Extent.Text -match '^\$(Esc|Blue|Good|Ice|White|Dim|Warn|Bad) = ') { . ([scriptblock]::Create($n.Extent.Text)) } }
+          $Script:Fancy = $false; $Yes = $true
+          if (-not (Install-Runtime $env:RUNNER_TEMP)) { throw 'The runtime did not install' }
       - name: Pi answers through the local server
         shell: powershell
         run: |

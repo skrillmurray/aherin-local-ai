@@ -109,6 +109,7 @@ Check 'Web search beside other servers' (($both | ConvertFrom-Json).mcpServers.P
 Check 'Web search off again, the others stay' ((Get-McpConfig $both $false | ConvertFrom-Json).mcpServers.PSObject.Properties.Name -join ',') 'mine'
 Check 'Web search remembered' "$(Test-WebSearch $both) $(Test-WebSearch '{"mcpServers":{}}') $(Test-WebSearch '') $(Test-WebSearch '{oops')" 'True False False False'
 Check "Someone else's unreadable file stays" (Get-McpConfig '{oops' $true) '{oops'
+foreach ($c in @(-1073741515, $true), @(-1073741511, $true), @(-1073741819, $true), @(0, $false), @(1, $false)) { Check "Engine code $($c[0]) points to a missing runtime" (Test-RuntimeMissing $c[0]) $c[1] }
 Check 'No brand in the plugins' (($PiMemory + $RoamPluginCode) -match 'aherin') $false
 
 Check 'Node pin' ($Node.Sha -match '^[0-9a-f]{64}$') $true

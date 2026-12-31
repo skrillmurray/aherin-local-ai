@@ -574,8 +574,29 @@ function Get-ModelFile([string]$Url, [string]$Target, [long]$Size, [string]$Sha)
 }
 
 # Unpacks llama.cpp and checks that it starts and sees the card. Falls back if it doesn't.
+# Windows' codes for a program that can't start: a file is missing (0xC0000135), too old (0xC0000139), or it crashed.
+function Test-RuntimeMissing([int]$Code) { return @(-1073741515, -1073741511, -1073741819) -contains $Code }
+
+# llama.cpp needs Microsoft's Visual C++ runtime, which a fresh Windows doesn't have. True when it is installed.
+function Install-Runtime([string]$Dir) {
+    Say ('    ' + (Paint 'llama.cpp needs the Visual C++ runtime from Microsoft (25 MB). Windows will ask for permission.' $Ice))
+    if ((Read-Choice 'Install it now? [Y/n]' 'y') -notmatch '^(y|yes)$') { return $false }
+    $file = Join-Path $Dir 'vc_redist.x64.exe'
+    try {
+        Invoke-WebRequest -UseBasicParsing 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $file
+        $sign = Get-AuthenticodeSignature -LiteralPath $file
+        if ($sign.Status -ne 'Valid' -or $sign.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'The download is not signed by Microsoft.' }
+        $p = Start-Process -FilePath $file -ArgumentList '/install /passive /norestart' -PassThru; $null = $p.Handle; $p.WaitForExit()
+        # 1638: a newer one is there. 3010: done, after a restart of Windows at the latest.
+        if (@(0, 1638, 3010) -notcontains $p.ExitCode) { throw "Its installer stopped with code $($p.ExitCode)." }
+        Ok 'The Visual C++ runtime is ready'; return $true
+    } catch { Caution "The runtime could not be installed. $($_.Exception.Message)"; return $false }
+    finally { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue } }
+}
+
 function Install-Engine([string]$Dir, [string[]]$Order) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $asked = $false; $codes = @()
     foreach ($name in $Order) {
         $home1 = Join-Path $Dir "engine\$EngineBuild-$name"; $exe = Join-Path $home1 'llama-server.exe'; $done = Join-Path $home1 'ready'
         if (-not (Test-Path -LiteralPath $done)) {
@@ -588,16 +609,21 @@ function Install-Engine([string]$Dir, [string[]]$Order) {
                 Remove-Item -LiteralPath $zip, "$zip.verified" -Force
             }
         }
-        $ErrorActionPreference = 'Continue'   # llama.cpp logs to the error stream
-        $seen = (& $exe --list-devices 2>&1 | Out-String); $code = $LASTEXITCODE
-        $ErrorActionPreference = 'Stop'
-        if ($code -ne 0) { Caution "The $name engine did not start (code $code)."; continue }
+        $again = $true
+        while ($again) {
+            $again = $false
+            $ErrorActionPreference = 'Continue'   # llama.cpp logs to the error stream
+            $seen = (& $exe --list-devices 2>&1 | Out-String); $code = $LASTEXITCODE
+            $ErrorActionPreference = 'Stop'
+            if (-not $asked -and (Test-RuntimeMissing $code)) { $asked = $true; $again = Install-Runtime $Dir }
+        }
+        if ($code -ne 0) { Caution "The $name engine did not start (code $code)."; $codes += "$name $code"; continue }
         if ($name -ne 'cpu' -and $seen -notmatch '(CUDA|Vulkan)\d') { Caution "The $name engine does not see your graphics card."; continue }
         Set-Content -LiteralPath $done -Value $EngineBuild -Encoding ASCII
         Ok "llama.cpp $EngineBuild ($name) is ready"
         return $exe
     }
-    throw 'llama.cpp could not start. Install the Visual C++ runtime with "winget install Microsoft.VCRedist.2015+.x64", then run this again.'
+    throw "llama.cpp could not start ($($codes -join ', ')). Install the Visual C++ runtime with `"winget install Microsoft.VCRedist.2015+.x64`", restart Windows and run this again. If it stops here again, open an issue with these codes."
 }
 
 # Puts Pi Roam in the install folder. Returns the paths to run it, or nothing if it doesn't work here.
