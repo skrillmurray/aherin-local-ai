@@ -70,6 +70,12 @@ Write-Text "$box/ours/x.gguf" 'same bytes'; Write-Text "$box/ours/x.gguf.verifie
 Check 'Finds our own file under another name' (Find-OwnCopy "$box/ours" $sha 10) (Get-Item "$box/ours/x.gguf").FullName
 Check 'Not when it is incomplete' (Find-OwnCopy "$box/ours" $sha 11) ''
 foreach ($id in 'qwen4-35b-abliterated-q4', 'qwen4-35b-abliterated-q2') { Check "$id is offered on 8 GB, never picked" "$(@(Get-Options 7.95 31.6 | ForEach-Object { $_.Id }) -contains $id) $(@($Catalog | Where-Object { $_.Id -eq $id })[0].PickVram)" 'True 999' }
+# Precise Qwen4 on 24 GB cards: offered, and the part that doesn't fit goes through the expert cache.
+$ids = @(Get-Options 23.95 31.6 | ForEach-Object { $_.Id }); Check 'precise Qwen4 on 24 GB, 32 GB memory' "$($ids -contains 'qwen4-35b-q6') $($ids -contains 'qwen4-35b-q5')" 'True True'
+$ids = @(Get-Options 23.95 15.6 | ForEach-Object { $_.Id }); Check 'precise Qwen4 on 24 GB, 16 GB memory' "$($ids -contains 'qwen4-35b-q6') $($ids -contains 'qwen4-35b-q5')" 'False True'
+foreach ($c in @('qwen4-35b-q6', 23.95, $true), @('qwen4-35b-q5', 23.95, $true), @('qwen4-35b-q4', 23.95, $false), @('qwen4-35b-q6', 31.85, $false), @('qwen4-35b-q4', 15.95, $true)) {
+    Check "precise: expert cache for $($c[0]) on $($c[1]) GB" ((Get-Preset ($Catalog | Where-Object { $_.Id -eq $c[0] }) '/x' $c[1]) -match 'moe-cache-fit') $c[2]
+}
 Check 'No earlier install' (Get-InstalledModel "$box/ours") ''
 Write-Text "$box/ours/models.ini" "version = 1`n`n[nanbeige-3b-q4]`nload-on-startup = true`n"
 Check 'Finds the earlier install' (Get-InstalledModel "$box/ours") 'nanbeige-3b-q4'

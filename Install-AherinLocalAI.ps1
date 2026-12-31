@@ -53,6 +53,26 @@ $Catalog = @(
            @{ Repo = 'meta-models/Muse-Glimmer-1.5-30B-GGUF'; Commit = '916bf4e6737f6e99751310a7d4c569f21da516aa'; Size = 1883980192
               Path = 'dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf'
               Sha = 'f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2' }) }
+    @{ Id = 'qwen4-35b-q6'; Name = 'Qwen4 35B, 6-bit'; Family = 'qwen4'; Test = '21.2%'
+       Vram = 22.5; Ram = 30; NoCard = 999; PickVram = 999; PickRam = 999
+       Note = 'Qwen4 at high precision, for 24 GB cards and up. Uses some system memory on 24 GB.'
+       Files = @(
+           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 29186981984
+              Path = 'UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf'
+              Sha = '803fa804febe849e9a649f688b158fd1aeaf2a47e4a2a73379987f08e8948745' },
+           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 21760487616
+              Path = 'UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf'
+              Sha = '537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e' }) }
+    @{ Id = 'qwen4-35b-q5'; Name = 'Qwen4 35B, 5-bit'; Family = 'qwen4'; Test = '21.2%'
+       Vram = 22.5; Ram = 15; NoCard = 999; PickVram = 999; PickRam = 999
+       Note = 'More precise than 4-bit, and a smaller download than 6-bit.'
+       Files = @(
+           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 27017822816
+              Path = 'UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf'
+              Sha = 'c771c1adb2327a9948a272853e727b2e416a2e8f05b1f2dd4dfc73a9cb05db5d' },
+           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 15360344256
+              Path = 'UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf'
+              Sha = '936673997e4764f046df6db5b59875c26b2b7cd0dfeb4e369458b02bb9c2f25e' }) }
     @{ Id = 'qwen4-35b-q4'; Name = 'Qwen4 35B, 4-bit'; Family = 'qwen4'; Test = '21.2%'
        Vram = 7.5; Ram = 30; NoCard = 999; PickVram = 15; PickRam = 30
        Note = 'Measured elsewhere: 63-84 tokens/s on a 16 GB RTX 5060 Ti, 29 on an 8 GB RTX 4060.'
@@ -681,7 +701,8 @@ function Get-Preset($M, [string]$Folder, [double]$Vram) {
             # The model carries its own draft head, and a big lookup table that can stay on the disk.
             $set += "ctx-size = $context", 'spec-type = draft-mtp', 'lazy-mode = on', 'override-tensor = per_layer_token_embd=CPU',
                     'temp = 1.0', 'top-p = 0.95', 'top-k = 20', 'min-p = 0.0'
-            if ($Vram -ge 22.5) { $set += 'spec-draft-n-max = 2', 'ubatch-size = 1024' }
+            # The first file, the context and working room (2.5 GB) all have to fit on the card.
+            if ($Vram -ge 22.5 -and $M.Files[0].Size / 1GB + 2.5 -lt $Vram) { $set += 'spec-draft-n-max = 2', 'ubatch-size = 1024' }
             else {
                 $set += 'spec-draft-n-max = 1'
                 # Keeps the busiest parts on the card and the rest in system memory.
