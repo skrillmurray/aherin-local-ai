@@ -177,6 +177,7 @@ $Catalog = @(
 
 #  llama.cpp's own Windows packages (github.com/ggml-org/llama.cpp), also pinned.
 $EngineBuild = 'b13871'
+$SignedFrom = 'https://github.com/unslothai/llama.cpp/releases/download/b13729-mix-e7aa4c8'
 $Engines = @{
     'cuda-13.5' = @(@{ File = 'llama-b13871-bin-win-cuda-13.5-x64.zip'; Size = 231363066; Sha = 'd5c824b04c16e42563e3e8f117de0692c6ebb8686cd1143929cbdadb4e872ada' },
                     @{ File = 'cudart-llama-bin-win-cuda-13.5-x64.zip'; Size = 426314199; Sha = 'c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba' })
@@ -184,6 +185,9 @@ $Engines = @{
                     @{ File = 'cudart-llama-bin-win-cuda-12.4-x64.zip'; Size = 391443627; Sha = '8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6' })
     'vulkan'    = @(@{ File = 'llama-b13871-bin-win-vulkan-x64.zip'; Size = 31271760; Sha = '536f39f0f3ed7f12f93efa3ede5408f575c71d53f5d53c6e18197ee3401dea54' })
     'cpu'       = @(@{ File = 'llama-b13871-bin-win-cpu-x64.zip'; Size = 27843337; Sha = '2d3a7b41f83f9173dbb6c9e6bf34742edf20f82eab5c4012bbf5c8b13389fde5' })
+    # The same engine with every file signed, by Unsloth. Windows' Smart App Control blocks the others.
+    'signed-vulkan' = @(@{ File = 'app-b13729-mix-e7aa4c8-windows-x64-vulkan.zip'; Size = 18374126; Sha = 'de29822423e4269e35c2a973963dd5744d3fbd1e39f0c7865ebf6bc451b414ac'; From = $SignedFrom })
+    'signed-cpu'    = @(@{ File = 'app-b13729-mix-e7aa4c8-windows-x64-cpu.zip'; Size = 23677145; Sha = '2ea2e963628e47813eb2608743b83ca852e07ba69fd2b4983b86c6e86edb0517'; From = $SignedFrom })
 }
 
 #  Pi Roam (npm: @earendil-works/pi-roam) and a private copy of the Node.js it needs, also pinned.
@@ -431,15 +435,21 @@ function Get-Recommended([double]$Vram, [double]$Ram) {
 }
 
 # Engines to try, best first. CUDA 13 needs a GTX 16 / RTX 20 card or newer and driver 580.
-function Get-EngineOrder($Gpus, [double]$Vram) {
-    if ($Vram -lt 1.9) { return @('cpu') }
+# Smart App Control in Windows 11: 1 is on. It has no exceptions for single programs.
+function Test-SmartAppControl {
+    $p = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction SilentlyContinue
+    return [bool]($p -and $p.PSObject.Properties['VerifiedAndReputablePolicyState'] -and $p.VerifiedAndReputablePolicyState -eq 1)
+}
+function Get-EngineOrder($Gpus, [double]$Vram, [bool]$SignedOnly = $false) {
+    if ($SignedOnly) { if ($Vram -lt 1.9) { return @('signed-cpu') }; return @('signed-vulkan', 'signed-cpu') }
+    if ($Vram -lt 1.9) { return @('cpu', 'signed-cpu') }
     $g = $Gpus[0]; $driver = 0.0
-    if ($g.Name -notmatch 'NVIDIA|GeForce|Quadro|TITAN|RTX') { return @('vulkan', 'cpu') }
+    if ($g.Name -notmatch 'NVIDIA|GeForce|Quadro|TITAN|RTX') { return @('vulkan', 'signed-vulkan', 'cpu', 'signed-cpu') }
     [void][double]::TryParse($g.Driver, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$driver)
     $old = $g.Name -match 'GTX (7|8|9|10)\d\d|GT 10\d\d|TITAN X|Quadro [KMP]\d|MX[1-3]\d\d'
-    if (-not $old -and $driver -ge 580) { return @('cuda-13.5', 'vulkan', 'cpu') }
-    if ($g.Name -notmatch 'RTX 50\d\d' -and $driver -ge 528) { return @('cuda-12.4', 'vulkan', 'cpu') }
-    return @('vulkan', 'cpu')
+    if (-not $old -and $driver -ge 580) { return @('cuda-13.5', 'vulkan', 'signed-vulkan', 'cpu', 'signed-cpu') }
+    if ($g.Name -notmatch 'RTX 50\d\d' -and $driver -ge 528) { return @('cuda-12.4', 'vulkan', 'signed-vulkan', 'cpu', 'signed-cpu') }
+    return @('vulkan', 'signed-vulkan', 'cpu', 'signed-cpu')
 }
 
 function Get-FreeGB([string]$Path) {
@@ -605,7 +615,8 @@ function Install-Engine([string]$Dir, [string[]]$Order) {
             New-Item -ItemType Directory -Force -Path $home1 | Out-Null
             foreach ($f in $Engines[$name]) {
                 $zip = Join-Path $Dir "engine\$($f.File)"
-                Get-ModelFile "https://github.com/ggml-org/llama.cpp/releases/download/$EngineBuild/$($f.File)" $zip $f.Size $f.Sha
+                $from = "https://github.com/ggml-org/llama.cpp/releases/download/$EngineBuild"; if ($f.ContainsKey('From')) { $from = $f.From }
+                Get-ModelFile "$from/$($f.File)" $zip $f.Size $f.Sha
                 [IO.Compression.ZipFile]::ExtractToDirectory($zip, $home1)
                 Remove-Item -LiteralPath $zip, "$zip.verified" -Force
             }
@@ -614,14 +625,17 @@ function Install-Engine([string]$Dir, [string[]]$Order) {
         while ($again) {
             $again = $false
             $ErrorActionPreference = 'Continue'   # llama.cpp logs to the error stream
-            $seen = (& $exe --list-devices 2>&1 | Out-String); $code = $LASTEXITCODE
+            # A blocked program doesn't run at all, so it leaves no code of its own.
+            $seen = ''; $code = -1; $global:LASTEXITCODE = -1
+            try { $seen = (& $exe --list-devices 2>&1 | Out-String); $code = $LASTEXITCODE } catch { $seen = $_.Exception.Message }
             $ErrorActionPreference = 'Stop'
             if (-not $asked -and (Test-RuntimeMissing $code)) { $asked = $true; $again = Install-Runtime $Dir }
         }
-        if ($code -ne 0) { Caution "The $name engine did not start (code $code)."; $codes += "$name $code"; continue }
-        if ($name -ne 'cpu' -and $seen -notmatch '(CUDA|Vulkan)\d') { Caution "The $name engine does not see your graphics card."; continue }
+        if ($code -ne 0) { Caution "The $name engine did not start (code $code). $(if ($code -eq -1) { ($seen -split "`n")[0].Trim() })"; $codes += "$name $code"; continue }
+        if ($name -notlike '*cpu' -and $seen -notmatch '(CUDA|Vulkan)\d') { Caution "The $name engine does not see your graphics card."; continue }
         Set-Content -LiteralPath $done -Value $EngineBuild -Encoding ASCII
-        Ok "llama.cpp $EngineBuild ($name) is ready"
+        Ok "llama.cpp ($name) is ready"
+        if ($name -like '*cpu' -and $Order[0] -notlike '*cpu') { Caution 'It runs on the processor, not your graphics card, so it will be slow. The messages above say why.' }
         return $exe
     }
     throw "llama.cpp could not start ($($codes -join ', ')). Install the Visual C++ runtime with `"winget install Microsoft.VCRedist.2015+.x64`", restart Windows and run this again. If it stops here again, open an issue with these codes."
@@ -1171,7 +1185,7 @@ function Invoke-Deployment {
     }
     $free = Get-FreeGB $dir
     $work = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'PiWork'
-    $engine = @(Get-EngineOrder $sys.Gpus $sys.VramGB)
+    $guard = $OnWindows -and (Test-SmartAppControl); $engine = @(Get-EngineOrder $sys.Gpus $sys.VramGB $guard)
     $hasPi = [bool](Get-Command pi -ErrorAction SilentlyContinue)
 
     Section 3 'Deployment plan'
@@ -1180,7 +1194,10 @@ function Invoke-Deployment {
     elseif ($have -ge $sizeGB - 0.001) { Row 'Download' 'None, the model is already here' $Good }
     elseif ($have -gt 0.01) { Row 'Download' ('Continues: {0:N1} GB of {1:N1} GB is here' -f ($have * 1GB / 1e9), ($sizeGB * 1GB / 1e9)) $Good }
     Row 'Saved in' ('{0} ({1:N0} GB free)' -f $dir, $free)
-    Row 'AI engine' "llama.cpp $EngineBuild, $($engine[0]) package, in the same folder"
+    if ($guard) {
+        Row 'AI engine' "llama.cpp, $($engine[0]) package from Unsloth, in the same folder"
+        Row 'Protection' 'Smart App Control is on, so this uses a signed engine'
+    } else { Row 'AI engine' "llama.cpp $EngineBuild, $($engine[0]) package, in the same folder" }
     if ($engine[0] -eq 'vulkan' -and $sys.Gpus[0].Name -match 'NVIDIA') { Caution 'Your NVIDIA driver is old. Update it and run this again for more speed.' }
     if ($hasPi) { Row 'Agent' 'Pi is already installed' } else { Row 'Agent' 'Install Pi with the official pi.dev script (it may offer Node.js and Git)' }
     Row 'Web page' "Pi Roam $RoamVersion, with its own Node.js (still early on Windows)"

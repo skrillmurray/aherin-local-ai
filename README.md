@@ -119,6 +119,7 @@ Smaller models don't get it, because one search can fill a fifth of their contex
 
 - **Gaming:** the model leaves the graphics card after 10 idle minutes. To free it at once, close the `llama-server` window in the taskbar.
 - **Safety:** the server only listens on your own PC and needs a random key. The engine and models are pinned to exact versions and checked before use. Pi comes from its official installer, and Pi Roam from npm at a fixed version. Pi Roam also listens on your own PC only, and opens with a one-time link.
+- **Smart App Control:** this Windows 11 protection blocks files without a signature, and llama.cpp's own files have none. When it is on, the installer uses [Unsloth's signed build](https://github.com/unslothai/llama.cpp) of the same engine, so you can leave the protection on. On NVIDIA cards that build uses Vulkan here, which can be slower.
 - **Stop everything:** run `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\PiLocal\App\Start-Pi.ps1" -Stop` in PowerShell. Use your own folder if the plan showed another one.
 - **Another browser:** the same command with `-ShowLink` instead of `-Stop` prints a sign-in link to paste there.
 - **Another model:** run the installer again and choose it.
