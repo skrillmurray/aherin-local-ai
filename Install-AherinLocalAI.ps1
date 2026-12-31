@@ -17,6 +17,7 @@ param(
     [switch]$Yes,                       # Accept the recommended model and plan without asking
     [switch]$WebSearch,                 # Larger models: web search through Exa, without asking
     [string]$SearxngUrl,                # Larger models: web search through your own SearXNG server
+    [switch]$Images,                    # Lets the model read images, without asking
     [switch]$PluginsOnly,               # With a finished install: only plugins, web search and settings
     [switch]$NoAnimation,
     [double]$SimulateVramGB = -1,       # With -CheckOnly: pretend, to see what another PC would get
@@ -35,8 +36,13 @@ $OnWindows = [Environment]::OSVersion.Platform -eq 'Win32NT'
 #  aiming for 40-60 tokens per second. Test: tasks solved in Terminal-Bench 4.1 by the full-size
 #  model (Artificial Analysis). Scores and measured speeds are quoted from hearthscale.com.
 # ---------------------------------------------------------------------------------------------
+#  Eyes: the extra file that lets the model read images.
+$QwenEyes = @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 902822144
+               Path = 'mmproj-BF16.gguf'; Sha = 'db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e' }
+$MuseEyes = @{ Repo = 'meta-models/Muse-Glimmer-1.5-30B-GGUF'; Commit = '916bf4e6737f6e99751310a7d4c569f21da516aa'; Size = 1664293760
+               Path = 'mmproj-Muse-Glimmer-1.5-30B-INT4.gguf'; Sha = '7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827' }
 $Catalog = @(
-    @{ Id = 'muse-1.5-q6'; Name = 'Muse Glimmer 1.5 30B, 6-bit'; Family = 'muse'; Test = '34.8%'
+    @{ Id = 'muse-1.5-q6'; Name = 'Muse Glimmer 1.5 30B, 6-bit'; Family = 'muse'; Eyes = $MuseEyes; Test = '34.8%'
        Vram = 31; Ram = 15; NoCard = 999; PickVram = 31; PickRam = 15
        Note = 'Smartest and most precise. Whole model on the card, with a draft model for speed.'
        Files = @(
@@ -46,7 +52,7 @@ $Catalog = @(
            @{ Repo = 'meta-models/Muse-Glimmer-1.5-30B-GGUF'; Commit = '916bf4e6737f6e99751310a7d4c569f21da516aa'; Size = 1883980192
               Path = 'dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf'
               Sha = 'f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2' }) }
-    @{ Id = 'muse-1.5-q4'; Name = 'Muse Glimmer 1.5 30B, 4-bit'; Family = 'muse'; Test = '34.8%'
+    @{ Id = 'muse-1.5-q4'; Name = 'Muse Glimmer 1.5 30B, 4-bit'; Family = 'muse'; Eyes = $MuseEyes; Test = '34.8%'
        Vram = 22.5; Ram = 15; NoCard = 999; PickVram = 22.5; PickRam = 15
        Note = 'Trained to work at 4-bit. Whole model on the card, with a draft model for speed.'
        Files = @(
@@ -56,7 +62,7 @@ $Catalog = @(
            @{ Repo = 'meta-models/Muse-Glimmer-1.5-30B-GGUF'; Commit = '916bf4e6737f6e99751310a7d4c569f21da516aa'; Size = 1883980192
               Path = 'dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf'
               Sha = 'f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2' }) }
-    @{ Id = 'qwen4-35b-q4-xl'; Name = 'Qwen4 35B, precise 4-bit'; Family = 'qwen4'; Test = '21.2%'
+    @{ Id = 'qwen4-35b-q4-xl'; Name = 'Qwen4 35B, precise 4-bit'; Family = 'qwen4'; Eyes = $QwenEyes; Test = '21.2%'
        Vram = 22.5; Ram = 15; NoCard = 999; PickVram = 999; PickRam = 999
        Note = 'The precise Qwen4 for 24 GB cards. Only a little goes to system memory.'
        Files = @(
@@ -66,7 +72,7 @@ $Catalog = @(
            @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 11520258240
               Path = 'UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf'
               Sha = '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4' }) }
-    @{ Id = 'qwen4-35b-q4'; Name = 'Qwen4 35B, 4-bit'; Family = 'qwen4'; Test = '21.2%'
+    @{ Id = 'qwen4-35b-q4'; Name = 'Qwen4 35B, 4-bit'; Family = 'qwen4'; Eyes = $QwenEyes; Test = '21.2%'
        Vram = 7.5; Ram = 30; NoCard = 999; PickVram = 15; PickRam = 30
        Note = 'Measured elsewhere: 63-84 tokens/s on a 16 GB RTX 5060 Ti, 29 on an 8 GB RTX 4060.'
        Files = @(
@@ -76,7 +82,7 @@ $Catalog = @(
            @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 11520258240
               Path = 'UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf'
               Sha = '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4' }) }
-    @{ Id = 'qwen4-35b-q3'; Name = 'Qwen4 35B, 3-bit'; Family = 'qwen4'; Test = '21.2%'
+    @{ Id = 'qwen4-35b-q3'; Name = 'Qwen4 35B, 3-bit'; Family = 'qwen4'; Eyes = $QwenEyes; Test = '21.2%'
        Vram = 7.5; Ram = 22; NoCard = 999; PickVram = 11; PickRam = 22
        Note = 'Measured elsewhere: 35-43 tokens/s on a 12 GB RTX 3060.'
        Files = @(
@@ -86,7 +92,7 @@ $Catalog = @(
            @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 11520258240
               Path = 'UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf'
               Sha = '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4' }) }
-    @{ Id = 'qwen4-35b-q2'; Name = 'Qwen4 35B, 2-bit'; Family = 'qwen4'; Test = '21.2%'
+    @{ Id = 'qwen4-35b-q2'; Name = 'Qwen4 35B, 2-bit'; Family = 'qwen4'; Eyes = $QwenEyes; Test = '21.2%'
        Vram = 15; Ram = 15; NoCard = 999; PickVram = 15; PickRam = 15
        Note = 'Fits a 16 GB card nearly whole. Less precise than 3-bit and 4-bit.'
        Files = @(
@@ -96,7 +102,7 @@ $Catalog = @(
            @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 11520258240
               Path = 'UD-IQ2_S/Qwen4-35B-A3B-UD-IQ2_S-00002-of-00002.gguf'
               Sha = '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4' }) }
-    @{ Id = 'qwen4-35b-q2-small'; Name = 'Qwen4 35B, smallest 2-bit'; Family = 'qwen4'; Test = '21.2%'
+    @{ Id = 'qwen4-35b-q2-small'; Name = 'Qwen4 35B, smallest 2-bit'; Family = 'qwen4'; Eyes = $QwenEyes; Test = '21.2%'
        Vram = 7.5; Ram = 15; NoCard = 30; PickVram = 11; PickRam = 15
        Note = 'Can be slow on 8 GB cards: 5 tokens/s on an RTX 3070, 44 on an RTX 5060 laptop.'
        Files = @(
@@ -106,7 +112,7 @@ $Catalog = @(
            @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 11520258240
               Path = 'UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf'
               Sha = '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4' }) }
-    @{ Id = 'qwen4-35b-abliterated-q4'; Name = 'Qwen4 35B abliterated, 4-bit'; Family = 'qwen4'; Test = 'n/a'
+    @{ Id = 'qwen4-35b-abliterated-q4'; Name = 'Qwen4 35B abliterated, 4-bit'; Family = 'qwen4'; Eyes = $QwenEyes; Test = 'n/a'
        Vram = 7.5; Ram = 30; NoCard = 999; PickVram = 999; PickRam = 999
        Note = 'Changed by SC117, not by Qwen, to refuse far less.'
        Files = @(
@@ -116,7 +122,7 @@ $Catalog = @(
            @{ Repo = 'SC117/Qwen4-35B-A3B-abliterated-UD-GGUF'; Commit = 'b54d403283ee53ad944207ef271b902c9ee4799e'; Size = 11520258240
               Path = 'UD-IQ4_XS/Qwen4-35B-A3B-abliterated-UD-IQ4_XS-00002-of-00002.gguf'
               Sha = '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4' }) }
-    @{ Id = 'qwen4-35b-abliterated-q2'; Name = 'Qwen4 35B abliterated, 2-bit'; Family = 'qwen4'; Test = 'n/a'
+    @{ Id = 'qwen4-35b-abliterated-q2'; Name = 'Qwen4 35B abliterated, 2-bit'; Family = 'qwen4'; Eyes = $QwenEyes; Test = 'n/a'
        Vram = 7.5; Ram = 15; NoCard = 999; PickVram = 999; PickRam = 999
        Note = 'Changed by SC117, not by Qwen, to refuse far less. Less precise.'
        Files = @(
@@ -173,7 +179,10 @@ $Catalog = @(
        Files = @(
            @{ Repo = 'unsloth/Qwen3.5-0.8B-GGUF'; Commit = '6ab461498e2023f6e3c1baea90a8f0fe38ab64d0'; Size = 811843840
               Path = 'Qwen3.5-0.8B-Q8_0.gguf'
-              Sha = '0ad885ffd4bb022fc4f0d33a3308fa108ef8613159d3b3a67e23abca056b7a6c' }) }
+              Sha = '0ad885ffd4bb022fc4f0d33a3308fa108ef8613159d3b3a67e23abca056b7a6c' })
+       # Not offered, but -Images turns it on: the tests need a small one.
+       Eyes = @{ Repo = 'unsloth/Qwen3.5-0.8B-GGUF'; Commit = '6ab461498e2023f6e3c1baea90a8f0fe38ab64d0'; Size = 207346528
+                 Path = 'mmproj-BF16.gguf'; Sha = 'd312c4d02fd46eea7a16e4f3bbb58840e6222209322ca1e33ca03247ad8935d6' } }
 )
 
 #  llama.cpp's own Windows packages (github.com/ggml-org/llama.cpp), also pinned.
@@ -423,7 +432,10 @@ function Get-System {
     return [pscustomobject]@{ OS = $name; Build = $build; CPU = $chip; RamGB = [double]$ram; Gpus = $gpus; VramGB = [double]$best }
 }
 
-function Get-ModelSize($M) { $t = [long]0; foreach ($f in $M.Files) { $t += [long]$f.Size }; return $t }
+function Get-ModelSize($M, [bool]$WithImages = $false) { $t = [long]0; foreach ($f in @(Get-PickFiles $M $WithImages)) { $t += [long]$f.Size }; return $t }
+# The files to download: the model's own, and the one for images if wanted.
+function Get-PickFiles($M, [bool]$WithImages) { $M.Files; if ($WithImages -and $M.ContainsKey('Eyes')) { $M.Eyes } }
+function Test-AskImages($M) { return $M.ContainsKey('Eyes') -and @('muse', 'qwen4') -contains $M.Family }
 
 # Every model this PC can run, smartest first.
 function Test-OnCard($M, [double]$Vram, [double]$Ram) { return $Vram -ge $M.Vram -and $Ram -ge $M.Ram }
@@ -494,6 +506,18 @@ function Get-InstalledModels([string]$Dir) {
             (Get-OpenLength $t) -ne $_.Size -or -not (Test-Path -LiteralPath "$t.verified")
         }).Count
     })
+}
+# The models an earlier run set up to read images.
+function Get-ImageModels([string]$Dir) {
+    $ini = Join-Path $Dir 'models.ini'
+    if (-not (Test-Path -LiteralPath $ini)) { return }
+    $text = [IO.File]::ReadAllText($ini)
+    foreach ($m in $Catalog) {
+        if (-not $m.ContainsKey('Eyes')) { continue }
+        $part = [regex]::Match($text, "(?ms)^\[$([regex]::Escape($m.Id))\](.*?)(?=^\[|\z)").Groups[1].Value
+        $file = Join-Path (Join-Path (Join-Path $Dir 'models') $m.Id) $m.Eyes.Path
+        if ($part -match '(?m)^mmproj = ' -and (Get-OpenLength $file) -eq $m.Eyes.Size -and (Test-Path -LiteralPath "$file.verified")) { $m.Id }
+    }
 }
 # A path an earlier run wrote into its start script.
 function Get-LauncherValue([string]$Text, [string]$Name) {
@@ -723,11 +747,11 @@ function Get-ContextSize($M, [double]$Vram) {
 
 # Pi's description of the model. It lives in a settings folder of its own, so an existing Pi keeps its setup.
 # Pi reads the key from the environment; Pi Roam runs in the background and needs the key itself.
-function Get-PiModels($Models, [int]$Port, [int[]]$Contexts, [string]$Key = '$LLAMA_API_KEY') {
+function Get-PiModels($Models, [int]$Port, [int[]]$Contexts, [string]$Key = '$LLAMA_API_KEY', [string[]]$ImageIds = @()) {
     $i = 0
     $list = @(foreach ($m in @($Models)) {
-        $c = $Contexts[$i]; $i++
-        $entry = @{ id = $m.Id; name = $m.Name; input = @('text'); contextWindow = $c; maxTokens = [int]($c / 2)
+        $c = $Contexts[$i]; $i++; $takes = @('text'); if ($ImageIds -contains $m.Id) { $takes += 'image' }
+        $entry = @{ id = $m.Id; name = $m.Name; input = $takes; contextWindow = $c; maxTokens = [int]($c / 2)
                     cost = @{ input = 0; output = 0; cacheRead = 0; cacheWrite = 0 }
                     compat = @{ supportsStore = $false; supportsDeveloperRole = $false; supportsReasoningEffort = $false; maxTokensField = 'max_tokens' } }
         if ($m.Family -ne 'muse') { $entry.reasoning = $true; $entry.compat.thinkingFormat = 'qwen-chat-template' }
@@ -1013,10 +1037,11 @@ function Get-RoamConfig([int]$Port, [string]$WorkDir, [string]$Plugin) {
 }
 
 # Settings per model family and card, following the makers' own advice.
-function Get-Preset($M, [string]$Folder, [double]$Vram) {
+function Get-Preset($M, [string]$Folder, [double]$Vram, [bool]$WithImages = $false) {
     $context = Get-ContextSize $M $Vram
     $file = @($M.Files | ForEach-Object { (Join-Path $Folder (Split-Path $_.Path -Leaf)).Replace('\', '/') })
-    $set = @("model = $($file[0])")
+    $set = @("model = $($file[0])"); $eyes = 0
+    if ($WithImages -and $M.ContainsKey('Eyes')) { $set += "mmproj = $((Join-Path $Folder $M.Eyes.Path).Replace('\', '/'))"; $eyes = $M.Eyes.Size }
     switch ($M.Family) {
         'muse' {
             $set += "ctx-size = $context", "model-draft = $($file[1])", 'spec-type = draft-dflash', 'spec-draft-n-max = 15',
@@ -1026,8 +1051,8 @@ function Get-Preset($M, [string]$Folder, [double]$Vram) {
             # The model carries its own draft head, and a big lookup table that can stay on the disk.
             $set += "ctx-size = $context", 'spec-type = draft-mtp', 'lazy-mode = on', 'override-tensor = per_layer_token_embd=CPU',
                     'temp = 1.0', 'top-p = 0.95', 'top-k = 20', 'min-p = 0.0'
-            # The first file, the context and working room (2.5 GB) all have to fit on the card.
-            if ($Vram -ge 22.5 -and $M.Files[0].Size / 1GB + 2.5 -lt $Vram) { $set += 'spec-draft-n-max = 2', 'ubatch-size = 1024' }
+            # The first file, the image reader, the context and working room (2.5 GB) all have to fit on the card.
+            if ($Vram -ge 22.5 -and ($M.Files[0].Size + $eyes) / 1GB + 2.5 -lt $Vram) { $set += 'spec-draft-n-max = 2', 'ubatch-size = 1024' }
             else {
                 $set += 'spec-draft-n-max = 1'
                 # Keeps the busiest parts on the card and the rest in system memory.
@@ -1057,10 +1082,10 @@ $($set -join "`n")
 
 # Starts the server if needed, then Pi Roam or Pi. The desktop shortcuts run this.
 # The engine's list of models. The first one loads right away, the others when they are chosen.
-function Get-Presets($Models, [string]$Root, [double]$Vram) {
+function Get-Presets($Models, [string]$Root, [double]$Vram, [string[]]$ImageIds = @()) {
     $i = 0
     $parts = @(foreach ($m in @($Models)) {
-        $p = Get-Preset $m (Join-Path $Root $m.Id) $Vram
+        $p = Get-Preset $m (Join-Path $Root $m.Id) $Vram ($ImageIds -contains $m.Id)
         if ($i -eq 0) { $p = $p.Replace("[$($m.Id)]", "[$($m.Id)]`nload-on-startup = true") }
         $i++; $p
     })
@@ -1203,7 +1228,20 @@ function Invoke-Deployment {
         }
     }
 
-    $sizeGB = (Get-ModelSize $pick) / 1GB
+    # Reading images. The other models keep what they had, and a second run suggests what was chosen before.
+    $imageIds = @(Get-ImageModels $current); $see = $imageIds -contains $pick.Id
+    if ($Images -and -not $see) {
+        if (-not $pick.ContainsKey('Eyes')) { Caution 'This installer has no image reading for this model, so it stays off.' }
+        elseif ($only) { Caution 'Reading images needs a download. Run this again without -PluginsOnly.' }
+        else { $see = $true }
+    }
+    elseif ((Test-AskImages $pick) -and -not ($Images -or $only -or $CheckOnly -or $Yes)) {
+        Say; Say ('  ' + (Paint 'IMAGES' $White -Bold) + (Paint ('  optional; {0:N1} GB more to download, and some of the graphics card''s memory' -f ($pick.Eyes.Size / 1e9)) $Dim))
+        $hint = 'y/N'; $default = 'n'; if ($see) { $hint = 'Y/n'; $default = 'y' }
+        $see = (Read-Choice "Let it read images, such as screenshots and photos? [$hint]" $default) -match '^(y|yes)$'
+    }
+    $imageIds = @($imageIds | Where-Object { $_ -ne $pick.Id }); if ($see) { $imageIds += $pick.Id }
+    $files = @(Get-PickFiles $pick $see); $sizeGB = (Get-ModelSize $pick $see) / 1GB
     $dir = Get-TargetDir ($sizeGB + 12)
     $all = @($pick) + @($mine | Where-Object { $_.Id -ne $pick.Id })
     # Only for models with room for the results. A second run suggests what was chosen before.
@@ -1224,7 +1262,7 @@ function Invoke-Deployment {
     } elseif ($WebSearch -or $SearxngUrl) { Caution 'Web search needs a larger model than this one, so it stays off.' }
     $modelDir = Join-Path (Join-Path $dir 'models') $pick.Id
     $have = 0.0; $copies = @{}; $folders = @(Get-ModelFolders)
-    foreach ($f in $pick.Files) {
+    foreach ($f in $files) {
         $t = Join-Path $modelDir (Split-Path $f.Path -Leaf); $got = [Math]::Max((Get-OpenLength $t), (Get-OpenLength "$t.part"))
         if ($got -lt $f.Size) {
             $copy = Find-OwnCopy (Join-Path $dir 'models') $f.Sha $f.Size
@@ -1242,7 +1280,7 @@ function Invoke-Deployment {
     Section 3 'Deployment plan'
     Row 'Model' ('{0}, {1:N1} GB' -f $pick.Name, ($sizeGB * 1GB / 1e9)) $White
     if ($all.Count -gt 1) { Row 'Also in Pi' ((@($all | Select-Object -Skip 1) | ForEach-Object { $_.Name }) -join '; ') }
-    if ($copies.Count) { Row 'Reusing' "$($copies.Count) of $(@($pick.Files).Count) model files that are already on this PC" $Good }
+    if ($copies.Count) { Row 'Reusing' "$($copies.Count) of $($files.Count) model files that are already on this PC" $Good }
     elseif ($have -ge $sizeGB - 0.001) { Row 'Download' 'None, the model is already here' $Good }
     elseif ($have -gt 0.01) { Row 'Download' ('Continues: {0:N1} GB of {1:N1} GB is here' -f ($have * 1GB / 1e9), ($sizeGB * 1GB / 1e9)) $Good }
     Row 'Saved in' ('{0} ({1:N0} GB free)' -f $dir, $free)
@@ -1257,6 +1295,8 @@ function Invoke-Deployment {
     $extra = 'Memory, plans, to-do list, undo points, a check before risky commands'
     if ((Get-ContextSize $pick $sys.VramGB) -ge $PiPackagesFrom) { $extra += ', subagents, superpowers' }
     Row 'Plugins' "$extra (terminal)"
+    if ($see) { Row 'Images' 'On, it can read screenshots and photos' }
+    elseif (Test-AskImages $pick) { if ($CheckOnly) { Row 'Images' 'Optional, the installer asks' } else { Row 'Images' 'Off' } }
     Row 'Long chats' 'Shortened in time for this model, in both'
     if ($search -and $search.Kind -eq 'searxng') { Row 'Web search' "Your SearXNG at $($search.Url), $($search.Results) results" }
     elseif ($search) { Row 'Web search' 'Exa. Searches go to exa.ai' } elseif ($canSearch) { Row 'Web search' 'Off' }
@@ -1294,7 +1334,7 @@ function Invoke-Deployment {
         $bash = @("$env:ProgramFiles\Git", "$env:USERPROFILE\.pi\agent\win-git-bash", "$env:LOCALAPPDATA\Programs\Git") | Where-Object { Test-Path -LiteralPath "$_\bin\bash.exe" }
         if (-not $bash) { Caution 'Git Bash was not found. Pi can chat, but needs it to run commands. To add it: winget install Git.Git' }
         $roam = Install-Roam $dir
-        foreach ($f in $pick.Files) {
+        foreach ($f in $files) {
             $t = Join-Path $modelDir (Split-Path $f.Path -Leaf)
             if ($copies.ContainsKey($t)) {
                 Say ('    ' + (Paint "Checking the copy in $($copies[$t])" $Dim))
@@ -1306,9 +1346,9 @@ function Invoke-Deployment {
 
     $port = Select-Port 9931; $key = Get-ApiKey $dir; $context = Get-ContextSize $pick $sys.VramGB
     $sizes = @($all | ForEach-Object { Get-ContextSize $_ $sys.VramGB }); $contexts = @{}; for ($i = 0; $i -lt $all.Count; $i++) { $contexts[$all[$i].Id] = $sizes[$i] }
-    Write-Text (Join-Path $dir 'models.ini') (Get-Presets $all (Join-Path $dir 'models') $sys.VramGB)
+    Write-Text (Join-Path $dir 'models.ini') (Get-Presets $all (Join-Path $dir 'models') $sys.VramGB $imageIds)
     New-Item -ItemType Directory -Force -Path (Join-Path $dir 'pi') | Out-Null
-    Write-Text (Join-Path $dir 'pi\models.json') (Get-PiModels $all $port $sizes)
+    Write-Text (Join-Path $dir 'pi\models.json') (Get-PiModels $all $port $sizes '$LLAMA_API_KEY' $imageIds)
     Install-PiPlugins (Join-Path $dir 'pi') $context $contexts
     if ($search -and $search.Kind -eq 'searxng') {
         $search.Script = Join-Path $dir 'searxng.mjs'; $search.Node = ''
@@ -1324,7 +1364,7 @@ function Invoke-Deployment {
     if ($roam) {
         $nodeExe = $roam.Node; $roamScript = $roam.Script
         New-Item -ItemType Directory -Force -Path $roamData | Out-Null
-        Write-Text (Join-Path $roamData 'models.json') (Get-PiModels $all $port $sizes $key)
+        Write-Text (Join-Path $roamData 'models.json') (Get-PiModels $all $port $sizes $key $imageIds)
         Set-WebSearch (Join-Path $roamData 'mcp.json') $search
         # Pi Roam can't tell the models apart here, so the smallest context decides.
         $least = [int]($sizes | Measure-Object -Minimum).Minimum

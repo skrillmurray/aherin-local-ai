@@ -9,7 +9,7 @@ if ($errors.Count) { $errors; exit 1 }
 # Load the functions and tables only, not the part that runs.
 $OnWindows = $false; $Script:Fancy = $false; $Yes = $true; $InstallDir = ''
 foreach ($n in $ast.EndBlock.Statements) {
-    $isTable = $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$(Catalog|Engines|EngineBuild|Node|RoamVersion|SignedFrom|Launcher|PiPlugins|PiPackages|PiPackagesFrom|PiMemory|PiPluginCode|SearxngCode|RoamPluginCode|AIApps|Glyphs|Blue|Good|Esc)$'
+    $isTable = $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$(Catalog|Engines|EngineBuild|Node|RoamVersion|SignedFrom|QwenEyes|MuseEyes|Launcher|PiPlugins|PiPackages|PiPackagesFrom|PiMemory|PiPluginCode|SearxngCode|RoamPluginCode|AIApps|Glyphs|Blue|Good|Esc)$'
     if ($isTable -or $n -is [Management.Automation.Language.FunctionDefinitionAst]) { . ([scriptblock]::Create($n.Extent.Text)) }
 }
 . ([scriptblock]::Create(($ast.EndBlock.Statements | Where-Object { $_.Extent.Text -match '^\$(Blue|Good|Ice|White|Dim|Warn|Bad) = ' } | ForEach-Object { $_.Extent.Text }) -join "`n"))
@@ -135,6 +135,26 @@ Remove-Item $spot -Recurse
 $text = $Launcher.Replace('@LLAMA@', "C:\Jo O''Neil\llama-server.exe").Replace('@NODE@', '')
 Check 'Reads the start script back' "$(Get-LauncherValue $text 'llama') [$(Get-LauncherValue $text 'node')]" "C:\Jo O'Neil\llama-server.exe []"
 Check 'One model on the card at a time' ($Launcher -match '--models-max 1 ') $true
+# Reading images: an extra file, only when asked for.
+$muse = $Catalog | Where-Object { $_.Id -eq 'muse-1.5-q4' }; $tiny = $Catalog | Where-Object { $_.Id -eq 'qwen3.5-0.8b-q8' }
+Check 'Models that can read images' ((@($Catalog | Where-Object { $_.ContainsKey('Eyes') }) | ForEach-Object { $_.Family } | Sort-Object -Unique) -join ',') 'muse,qwen35,qwen4'
+Check 'Every Qwen4 and Muse can' @($Catalog | Where-Object { @('muse', 'qwen4') -contains $_.Family -and -not $_.ContainsKey('Eyes') }).Count 0
+foreach ($m in @($Catalog | Where-Object { $_.ContainsKey('Eyes') })) { if ($m.Eyes.Sha -notmatch '^[0-9a-f]{64}$' -or $m.Eyes.Commit -notmatch '^[0-9a-f]{40}$') { $Script:failed++; "FAIL  bad image pin in $($m.Id)" } }
+Check 'Asked only for the larger models' "$(Test-AskImages $big) $(Test-AskImages $muse) $(Test-AskImages $tiny) $(Test-AskImages $small)" 'True True False False'
+Check 'Files without images' "$(@(Get-PickFiles $big $false).Count) $(@(Get-PickFiles $small $true).Count)" '2 2'
+Check 'Files with images' "$(@(Get-PickFiles $big $true).Count) $(@(Get-PickFiles $big $true)[2].Path)" '3 mmproj-BF16.gguf'
+Check 'The engine gets the image reader' "$((Get-Preset $big '/x' 23.95 $true) -match '(?m)^mmproj = /x/mmproj-BF16\.gguf$') $((Get-Preset $big '/x' 23.95) -match 'mmproj')" 'True False'
+Check 'Regular 4-bit with images still fits a 24 GB card' ((Get-Preset $big '/x' 23.95 $true) -match 'moe-cache-fit') $false
+$both = (Get-PiModels @($big, $small) 9931 @(65536, 24576) 'k' @('qwen4-35b-q4') | ConvertFrom-Json).providers.'this-pc'.models
+Check 'Pi knows which model reads images' "$($both[0].input -join '+') $($both[1].input -join '+')" 'text+image text'
+$ini = Get-Presets @($small, $big) '/x' 11.95 @('qwen4-35b-q4')
+Check 'Only that one in the engine list' "$([regex]::Matches($ini, 'mmproj = ').Count) $($ini.IndexOf('mmproj') -gt $ini.IndexOf('[qwen4'))" '1 True'
+$spot = Join-Path ([IO.Path]::GetTempPath()) "eyes-$PID"; $null = New-Item -ItemType Directory "$spot/models/qwen4-35b-q4"
+Write-Text "$spot/models.ini" $ini; Check 'Not on while its file is missing' @(Get-ImageModels $spot).Count 0
+$t = "$spot/models/qwen4-35b-q4/mmproj-BF16.gguf"; $h = [IO.File]::Create($t); $h.SetLength($big.Eyes.Size); $h.Close(); Write-Text "$t.verified" $big.Eyes.Sha
+Check 'Remembered by the next run' ((Get-ImageModels $spot) -join ',') 'qwen4-35b-q4'
+Write-Text "$spot/models.ini" (Get-Presets @($small, $big) '/x' 11.95); Check 'Off stays off, though the file is there' @(Get-ImageModels $spot).Count 0
+Remove-Item $spot -Recurse
 # Smart App Control blocks files without a signature, so it gets Unsloth's signed build.
 $amd = @([pscustomobject]@{ Name = 'AMD Radeon RX 7900 XTX'; VramGB = 24; Driver = '32.0.1' }); $nv = @([pscustomobject]@{ Name = 'NVIDIA GeForce RTX 3070'; VramGB = 8; Driver = '621.47' })
 Check 'AMD' ((Get-EngineOrder $amd 24) -join ',') 'vulkan,signed-vulkan,cpu,signed-cpu'

@@ -70,6 +70,14 @@ On 8 GB cards, Qwen4 is smarter but can be very slow: it wrote 5 tokens per seco
 
 The picks follow scores and speeds published by [Hearthscale](https://hearthscale.com/blog/local-llm-for-coding) and each model maker's own settings. They have not all been measured with this installer yet. If yours is slow, [open an issue](../../issues) with your card, memory, model and speed.
 
+## Images
+
+Qwen4 and Muse can read images: ask about a screenshot, a photo or a diagram. The installer asks if you want this. It is an extra download of 0.9 GB for Qwen4 or 1.7 GB for Muse, and it uses some of the graphics card's memory, so a model that only just fits can get slower.
+
+In Pi Roam, use **Attach files**. In Pi (terminal), write `@` and the file name, or ask it to look at a picture in the folder.
+
+Already have a model? Run the installer again, choose **1**, and say yes to images. It only downloads the extra file.
+
 ## Plugins
 
 Long chats are shortened in time for your model's context, in both the browser and the terminal. Pi's own setting is made for big cloud models: with a small model, chats outgrow it or get shortened after every answer.
@@ -110,6 +118,7 @@ Smaller models don't get it, because one search can fill a fifth of their contex
 | `-Model <id>` | Uses that model |
 | `-InstallDir D:\LocalAI` | Puts the engine, model and settings there |
 | `-Yes` | Takes the recommendation without asking |
+| `-Images` | Lets the model read images without asking |
 | `-WebSearch` | Turns on web search through Exa without asking, on larger models |
 | `-SearxngUrl <address>` | The same through your own SearXNG server |
 | `-PluginsOnly` | With a finished install, only sets up plugins, web search and settings |

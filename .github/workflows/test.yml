@@ -107,6 +107,22 @@ jobs:
           foreach ($want in 'YOU ALREADY HAVE A MODEL', 'as it is', 'DONE') { if (-not $out.Contains($want)) { throw "Missing: $want" } }
           foreach ($not in 'STOPPED', 'timing a short coding job') { if ($out.Contains($not)) { throw "Should not be there: $not" } }
           if (-not (Test-Path "$env:RUNNER_TEMP\Local AI\pi\extensions\todo.ts")) { throw 'The plugin did not come back' }
+      - name: Images, in Pi and in Pi Roam
+        timeout-minutes: 8
+        shell: powershell
+        run: |
+          $dir = "$env:RUNNER_TEMP\Local AI"; $test = "$env:RUNNER_TEMP\browser"; $env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File Install-AherinLocalAI.ps1 -NoAnimation -Yes -Model qwen3.5-0.8b-q8 -Images
+          if ($LASTEXITCODE) { throw 'The install with images failed' }
+          Add-Type -AssemblyName System.Drawing
+          $b = New-Object Drawing.Bitmap 400, 300; $g = [Drawing.Graphics]::FromImage($b); $g.Clear([Drawing.Color]::Blue); $b.Save("$test\picture.png"); $g.Dispose(); $b.Dispose()
+          $env:LLAMA_API_KEY = Get-Content "$dir\api-key.txt"; $env:PI_CODING_AGENT_DIR = "$dir\pi"
+          $answer = '' | pi --model this-pc/qwen3.5-0.8b-q8 --no-tools -p "@$test\picture.png" 'What colour is this picture? One word.' | Out-String
+          "Pi saw: $answer"; if ($answer -notmatch 'blue') { throw 'Pi did not see the picture' }
+          $link = powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\Start-Pi.ps1" -ShowLink | Select-Object -Last 1
+          Copy-Item tests\roam-chat.mjs $test -Force; Set-Location $test
+          node roam-chat.mjs $link "$test\images.png" blue "$test\picture.png"
+          if ($LASTEXITCODE) { throw 'Pi Roam did not see the picture' }
       - name: A second model beside the first, then back again
         timeout-minutes: 8
         shell: powershell
@@ -117,6 +133,8 @@ jobs:
             if ($LASTEXITCODE) { throw "The install of $m failed" }
             $ids = (Get-Content "$dir\pi\models.json" -Raw | ConvertFrom-Json).providers.'this-pc'.models | ForEach-Object { $_.id }
             if (@($ids).Count -ne 2 -or $ids[0] -ne $m) { throw "Wrong models: $ids" }
+            $see = (Get-Content "$dir\pi\models.json" -Raw | ConvertFrom-Json).providers.'this-pc'.models | Where-Object { $_.input -contains 'image' } | ForEach-Object { $_.id }
+            if ("$see" -ne 'qwen3.5-0.8b-q8') { throw "Images should stay on for the first model only: $see" }
           }
           $env:LLAMA_API_KEY = Get-Content "$dir\api-key.txt"; $env:PI_CODING_AGENT_DIR = "$dir\pi"
           $answer = '' | pi --model this-pc/qwen3.5-2b-q4 -p 'Reply with the word ready.' | Out-String
