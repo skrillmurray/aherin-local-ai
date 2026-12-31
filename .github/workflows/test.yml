@@ -81,9 +81,11 @@ jobs:
           [IO.File]::WriteAllText("$box\costs.json", '{"sheets":[{"name":"Costs","rows":[["Item","Price"],["Soil",45],["Sum","=SUM(B2:B2)"]]}]}')
           $env:Path = "$dir\bin;$env:Path"
           $ErrorActionPreference = 'Continue'
-          $out = & "$env:ProgramFiles\Git\bin\bash.exe" -c 'set -e; pi-docs help | head -3; pi-docs pdf plan.md "my plan.pdf"; pi-docs word plan.md plan.docx; pi-docs slides plan.md plan.pptx; pi-docs excel costs.json costs.xlsx; for f in "my plan.pdf" plan.docx plan.pptx; do pi-docs read "$f" | grep -c "Garden plan"; done; pi-docs read costs.xlsx; pi-docs merge two.pdf "my plan.pdf" "my plan.pdf"; pi-docs pages two.pdf 2 one.pdf; pi-docs look one.pdf page.png; pi-docs read https://example.com | head -1; echo ALL-FINE' 2>&1 | Out-String
-          $out; Copy-Item page.png (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\browser")
-          if ($out -notmatch 'ALL-FINE' -or $out -notmatch 'Soil \| 45') { throw 'The document tools failed' }
+          # In a file: Windows PowerShell drops the quotes inside an argument
+          [IO.File]::WriteAllText("$box\try.sh", 'set -e; pi-docs help | head -3; pi-docs pdf plan.md "my plan.pdf"; pi-docs word plan.md plan.docx; pi-docs slides plan.md plan.pptx; pi-docs excel costs.json costs.xlsx; for f in "my plan.pdf" plan.docx plan.pptx; do pi-docs read "$f" | grep -c "Garden plan"; done; pi-docs read costs.xlsx; pi-docs merge two.pdf "my plan.pdf" "my plan.pdf"; pi-docs pages two.pdf 2 one.pdf; pi-docs look one.pdf page.png; pi-docs read https://example.com | head -1; echo ALL-FINE')
+          $out = & "$env:ProgramFiles\Git\bin\bash.exe" ./try.sh 2>&1 | ForEach-Object { "$_" } | Out-String
+          $out; if ($out -notmatch 'ALL-FINE' -or $out -notmatch 'Soil \| 45') { throw 'The document tools failed' }
+          Copy-Item page.png (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\browser")
           exit 0
       - name: Pi Roam answers in Edge
         shell: powershell
