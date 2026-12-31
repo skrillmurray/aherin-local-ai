@@ -547,10 +547,13 @@ function Get-TargetDir([double]$NeedGB) {
 }
 
 # ---------------------------------------------------------------------------- the install -----
-function Update-SessionPath {
-    $env:Path = (@([Environment]::GetEnvironmentVariable('Path', 'Machine'), [Environment]::GetEnvironmentVariable('Path', 'User'), $env:Path) |
-        Where-Object { $_ }) -join ';'
+function Join-SearchPath([string[]]$Lists) {
+    $seen = @{}; $out = @()
+    foreach ($d in ($Lists -join ';').Split(';')) { $k = $d.Trim().TrimEnd('\').ToLowerInvariant(); if ($k -and -not $seen.ContainsKey($k)) { $seen[$k] = $true; $out += $d.Trim() } }
+    return $out -join ';'
 }
+# Takes in what was installed since this window opened.
+function Update-SessionPath { $env:Path = Join-SearchPath @([Environment]::GetEnvironmentVariable('Path', 'Machine'), [Environment]::GetEnvironmentVariable('Path', 'User'), $env:Path) }
 
 # Runs an official installer in a PowerShell of its own, so it can't end this one.
 function Invoke-OfficialInstaller([string]$Url) {

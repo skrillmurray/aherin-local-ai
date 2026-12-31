@@ -142,6 +142,8 @@ Check 'AMD with Smart App Control' ((Get-EngineOrder $amd 24 $true) -join ',') '
 Check 'NVIDIA with Smart App Control' ((Get-EngineOrder $nv 8 $true) -join ',') 'signed-vulkan,signed-cpu'
 Check 'No card with Smart App Control' ((Get-EngineOrder @() 0 $true) -join ',') 'signed-cpu'
 foreach ($e in Get-EngineOrder $nv 8) { Check "The engine $e is in the table" $Engines.ContainsKey($e) $true }
+# Windows can't find programs once the search path is too long.
+Check 'The search path has nothing twice' (Join-SearchPath @('C:\A;C:\B\', $null, 'c:\a;C:\C;;C:\b')) 'C:\A;C:\B\;C:\C'
 Check 'No brand in the plugins' (($PiMemory + $RoamPluginCode) -match 'aherin') $false
 
 Check 'Node pin' ($Node.Sha -match '^[0-9a-f]{64}$') $true
