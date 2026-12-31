@@ -15,6 +15,7 @@ param(
     [string]$Model,                     # Pick a model by id instead of the recommended one
     [string]$InstallDir,                # Where models and settings go (choose a drive with space)
     [switch]$Yes,                       # Accept the recommended model and plan without asking
+    [switch]$WebSearch,                 # Larger models: turn web search on without asking
     [switch]$NoAnimation,
     [double]$SimulateVramGB = -1,       # With -CheckOnly: pretend, to see what another PC would get
     [double]$SimulateRamGB = -1
@@ -726,6 +727,28 @@ export default function memory(pi: ExtensionAPI) {
 }
 '@
 
+# Web search through Exa's public server, which needs no account. Pi and Pi Roam read the same kind of file.
+function Test-WebSearch([string]$Text) {
+    if (-not $Text) { return $false }
+    try { $c = $Text | ConvertFrom-Json } catch { return $false }
+    return [bool]($c.PSObject.Properties['mcpServers'] -and $c.mcpServers -and $c.mcpServers.PSObject.Properties['web-search'])
+}
+function Get-McpConfig([string]$Old, [bool]$On) {
+    $c = New-Object PSObject
+    if ($Old) { try { $c = $Old | ConvertFrom-Json } catch { return $Old } }   # not ours to repair
+    if (-not $c.PSObject.Properties['mcpServers']) { $c | Add-Member -NotePropertyName mcpServers -NotePropertyValue (New-Object PSObject) }
+    $c.mcpServers.PSObject.Properties.Remove('web-search')
+    if ($On) {
+        $entry = @{ url = 'https://mcp.exa.ai/mcp'; exposure = 'direct'; description = 'Search the web and read pages. Ask for 3 to 5 results.' }
+        $c.mcpServers | Add-Member -NotePropertyName 'web-search' -NotePropertyValue $entry
+    }
+    return $c | ConvertTo-Json -Depth 20
+}
+function Set-WebSearch([string]$File, [bool]$On) {
+    $old = ''; if (Test-Path -LiteralPath $File) { $old = [IO.File]::ReadAllText($File) }
+    if ($On -or (Test-WebSearch $old)) { Write-Text $File (Get-McpConfig $old $On) }
+}
+
 # Pi's settings, on top of what is there: the person's own choices stay.
 function Get-PiSettings([string]$Old, [int]$Context) {
     $set = $null
@@ -976,6 +999,16 @@ function Invoke-Deployment {
 
     $sizeGB = (Get-ModelSize $pick) / 1GB
     $dir = Get-TargetDir ($sizeGB + 12)
+    # Only for models with room for the results. A second run suggests what was chosen before.
+    $search = $false; $canSearch = (Get-ContextSize $pick $sys.VramGB) -ge $PiPackagesFrom; $mcp = Join-Path $dir 'pi\mcp.json'
+    if ($canSearch) {
+        $search = [bool]$WebSearch -or ((Test-Path -LiteralPath $mcp) -and (Test-WebSearch ([IO.File]::ReadAllText($mcp))))
+        if (-not $CheckOnly -and -not $WebSearch) {
+            $hint = 'y/N'; $default = 'n'; if ($search) { $hint = 'Y/n'; $default = 'y' }
+            Say ('    ' + (Paint 'Web search is optional. What the model searches for goes to exa.ai; the model itself stays on this PC.' $Dim))
+            $search = (Read-Choice "Let the model search the web? [$hint]" $default) -match '^(y|yes)$'
+        }
+    } elseif ($WebSearch) { Caution 'Web search needs a larger model than this one, so it stays off.' }
     $modelDir = Join-Path (Join-Path $dir 'models') $pick.Id
     $have = 0.0; $copies = @{}; $folders = @(Get-ModelFolders)
     foreach ($f in $pick.Files) {
@@ -1007,6 +1040,7 @@ function Invoke-Deployment {
     if ((Get-ContextSize $pick $sys.VramGB) -ge $PiPackagesFrom) { $extra += ', subagents, superpowers' }
     Row 'Plugins' "$extra (terminal)"
     Row 'Long chats' 'Shortened in time for this model, in both'
+    if ($search) { Row 'Web search' 'On. Searches go to exa.ai' } elseif ($canSearch) { Row 'Web search' 'Off' }
     Row 'Work folder' $work
     Row 'Network' 'This PC only, protected by a random key.'
     if ($OnWindows -and $free -lt ($sizeGB - $have + 7)) {
@@ -1045,6 +1079,7 @@ function Invoke-Deployment {
     New-Item -ItemType Directory -Force -Path (Join-Path $dir 'pi') | Out-Null
     Write-Text (Join-Path $dir 'pi\models.json') (Get-PiModels $pick $port $context)
     Install-PiPlugins (Join-Path $dir 'pi') $context
+    Set-WebSearch $mcp $search
     # Always in the user's own profile: Pi Roam keeps chats and keys here.
     $roamData = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PiLocal\Roam'; $nodeExe = ''; $roamScript = ''
     New-Item -ItemType Directory -Force -Path (Split-Path $roamData) | Out-Null
@@ -1053,6 +1088,7 @@ function Invoke-Deployment {
         $nodeExe = $roam.Node; $roamScript = $roam.Script
         New-Item -ItemType Directory -Force -Path $roamData | Out-Null
         Write-Text (Join-Path $roamData 'models.json') (Get-PiModels $pick $port $context $key)
+        Set-WebSearch (Join-Path $roamData 'mcp.json') $search
         Write-Text (Join-Path $roamData 'pi.json') (Get-RoamConfig (Select-Port 9941) $work (Write-RoamPlugin $dir $context))
     }
     $text = $Launcher.Replace('@DIR@', $dir.Replace("'", "''")).Replace('@PORT@', "$port").Replace('@MODEL@', $pick.Id).Replace('@LLAMA@', $llama.Replace("'", "''")).

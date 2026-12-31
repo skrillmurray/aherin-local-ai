@@ -102,6 +102,13 @@ Check 'Roam plugin' "$((Get-Content "$made/plugin.json" -Raw | ConvertFrom-Json)
 $r = Get-RoamConfig 9941 'C:/w' $made | ConvertFrom-Json
 Check 'Roam loads it' "$($r.plugins.sources -join ',') $($r.port)" "$made 9941"
 Remove-Item $spot -Recurse
+$on = Get-McpConfig '' $true | ConvertFrom-Json
+Check 'Web search on' "$($on.mcpServers.'web-search'.url) $($on.mcpServers.'web-search'.exposure)" 'https://mcp.exa.ai/mcp direct'
+$both = Get-McpConfig '{"mcpServers":{"mine":{"url":"http://x"}}}' $true
+Check 'Web search beside other servers' (($both | ConvertFrom-Json).mcpServers.PSObject.Properties.Name -join ',') 'mine,web-search'
+Check 'Web search off again, the others stay' ((Get-McpConfig $both $false | ConvertFrom-Json).mcpServers.PSObject.Properties.Name -join ',') 'mine'
+Check 'Web search remembered' "$(Test-WebSearch $both) $(Test-WebSearch '{"mcpServers":{}}') $(Test-WebSearch '') $(Test-WebSearch '{oops')" 'True False False False'
+Check "Someone else's unreadable file stays" (Get-McpConfig '{oops' $true) '{oops'
 Check 'No brand in the plugins' (($PiMemory + $RoamPluginCode) -match 'aherin') $false
 
 Check 'Node pin' ($Node.Sha -match '^[0-9a-f]{64}$') $true
