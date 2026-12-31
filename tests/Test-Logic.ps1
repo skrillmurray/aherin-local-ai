@@ -9,7 +9,7 @@ if ($errors.Count) { $errors; exit 1 }
 # Load the functions and tables only, not the part that runs.
 $OnWindows = $false; $Script:Fancy = $false; $Yes = $true; $InstallDir = ''
 foreach ($n in $ast.EndBlock.Statements) {
-    $isTable = $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$(Catalog|Engines|EngineBuild|Node|RoamVersion|Launcher|PiPlugins|PiPackages|PiPackagesFrom|PiMemory|PiPluginCode|RoamPluginCode|AIApps|Glyphs|Blue|Good|Esc)$'
+    $isTable = $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$(Catalog|Engines|EngineBuild|Node|RoamVersion|Launcher|PiPlugins|PiPackages|PiPackagesFrom|PiMemory|PiPluginCode|SearxngCode|RoamPluginCode|AIApps|Glyphs|Blue|Good|Esc)$'
     if ($isTable -or $n -is [Management.Automation.Language.FunctionDefinitionAst]) { . ([scriptblock]::Create($n.Extent.Text)) }
 }
 . ([scriptblock]::Create(($ast.EndBlock.Statements | Where-Object { $_.Extent.Text -match '^\$(Blue|Good|Ice|White|Dim|Warn|Bad) = ' } | ForEach-Object { $_.Extent.Text }) -join "`n"))
@@ -102,13 +102,21 @@ Check 'Roam plugin' "$((Get-Content "$made/plugin.json" -Raw | ConvertFrom-Json)
 $r = Get-RoamConfig 9941 'C:/w' $made | ConvertFrom-Json
 Check 'Roam loads it' "$($r.plugins.sources -join ',') $($r.port)" "$made 9941"
 Remove-Item $spot -Recurse
-$on = Get-McpConfig '' $true | ConvertFrom-Json
-Check 'Web search on' "$($on.mcpServers.'web-search'.url) $($on.mcpServers.'web-search'.exposure)" 'https://mcp.exa.ai/mcp direct'
-$both = Get-McpConfig '{"mcpServers":{"mine":{"url":"http://x"}}}' $true
+$exa = @{ Kind = 'exa' }; $own = @{ Kind = 'searxng'; Url = 'http://10.0.0.2:8080'; Results = 5; Safe = 1; Language = 'de'; Node = 'C:\n\node.exe'; Script = 'C:\x\searxng.mjs' }
+$on = (Get-McpConfig '' $exa | ConvertFrom-Json).mcpServers.'web-search'
+Check 'Exa search on' "$($on.url) $($on.exposure)" 'https://mcp.exa.ai/mcp direct'
+$both = Get-McpConfig '{"mcpServers":{"mine":{"url":"http://x"}}}' $exa
 Check 'Web search beside other servers' (($both | ConvertFrom-Json).mcpServers.PSObject.Properties.Name -join ',') 'mine,web-search'
-Check 'Web search off again, the others stay' ((Get-McpConfig $both $false | ConvertFrom-Json).mcpServers.PSObject.Properties.Name -join ',') 'mine'
-Check 'Web search remembered' "$(Test-WebSearch $both) $(Test-WebSearch '{"mcpServers":{}}') $(Test-WebSearch '') $(Test-WebSearch '{oops')" 'True False False False'
-Check "Someone else's unreadable file stays" (Get-McpConfig '{oops' $true) '{oops'
+Check 'Web search off again, the others stay' ((Get-McpConfig $both $null | ConvertFrom-Json).mcpServers.PSObject.Properties.Name -join ',') 'mine'
+$set = Get-McpConfig $both $own; $on = ($set | ConvertFrom-Json).mcpServers.'web-search'
+Check 'Own SearXNG replaces Exa' "$($on.command) $($on.args -join ' ') $([bool]$on.PSObject.Properties['url']) $([bool]$on.PSObject.Properties['env'])" 'C:\n\node.exe C:\x\searxng.mjs http://10.0.0.2:8080 5 1 de False False'
+$back = Get-WebSearch $set; Check 'Own SearXNG remembered' "$($back.Kind) $($back.Url) $($back.Results) $($back.Safe) $($back.Language)" 'searxng http://10.0.0.2:8080 5 1 de'
+Check 'Exa remembered' (Get-WebSearch $both).Kind 'exa'
+foreach ($t in '', '{oops', '{"mcpServers":{}}') { Check "No web search in '$t'" ($null -eq (Get-WebSearch $t)) $true }
+Check "Someone else's unreadable file stays" (Get-McpConfig '{oops' $exa) '{oops'
+foreach ($c in @('192.168.1.5:8080', 'http://192.168.1.5:8080'), @(' https://s.example.com/search?q=a ', 'https://s.example.com'), @('https://example.com/searxng/', 'https://example.com/searxng'), @('ftp://x', ''), @('not an address', ''), @('', '')) {
+    Check "SearXNG address '$($c[0])'" (Get-SearxngAddress $c[0]) $c[1]
+}
 foreach ($c in @(-1073741515, $true), @(-1073741511, $true), @(-1073741819, $true), @(0, $false), @(1, $false)) { Check "Engine code $($c[0]) points to a missing runtime" (Test-RuntimeMissing $c[0]) $c[1] }
 Check 'No brand in the plugins' (($PiMemory + $RoamPluginCode) -match 'aherin') $false
 

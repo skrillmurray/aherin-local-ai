@@ -15,7 +15,8 @@ param(
     [string]$Model,                     # Pick a model by id instead of the recommended one
     [string]$InstallDir,                # Where models and settings go (choose a drive with space)
     [switch]$Yes,                       # Accept the recommended model and plan without asking
-    [switch]$WebSearch,                 # Larger models: turn web search on without asking
+    [switch]$WebSearch,                 # Larger models: web search through Exa, without asking
+    [string]$SearxngUrl,                # Larger models: web search through your own SearXNG server
     [switch]$NoAnimation,
     [double]$SimulateVramGB = -1,       # With -CheckOnly: pretend, to see what another PC would get
     [double]$SimulateRamGB = -1
@@ -753,26 +754,142 @@ export default function memory(pi: ExtensionAPI) {
 }
 '@
 
-# Web search through Exa's public server, which needs no account. Pi and Pi Roam read the same kind of file.
-function Test-WebSearch([string]$Text) {
-    if (-not $Text) { return $false }
-    try { $c = $Text | ConvertFrom-Json } catch { return $false }
-    return [bool]($c.PSObject.Properties['mcpServers'] -and $c.mcpServers -and $c.mcpServers.PSObject.Properties['web-search'])
+# Web search: through the person's own SearXNG server, or Exa's public one, which needs no account.
+# Pi and Pi Roam read the same kind of file for it.
+$SearxngCode = @'
+// Web search for Pi and Pi Roam through a SearXNG server of your own (an MCP server over stdin and stdout).
+// The installer writes this file. mcp.json starts it with: address, results per search, safe search, language.
+import { createInterface } from 'node:readline';
+const [, , base, results, safe, language] = process.argv;
+const text = { type: 'string' };
+const tools = [
+  { name: 'web_search', description: 'Search the web. Gives titles, addresses and short excerpts. Use read_page for a whole page.',
+    inputSchema: { type: 'object', properties: { query: text, time: { ...text, enum: ['day', 'week', 'month', 'year'], description: 'Only results this recent' } }, required: ['query'] }, annotations: { readOnlyHint: true } },
+  { name: 'read_page', description: 'Read a web page as plain text, 8000 characters at a time.',
+    inputSchema: { type: 'object', properties: { url: text, start: { type: 'integer', description: 'Where to continue a long page' } }, required: ['url'] }, annotations: { readOnlyHint: true } },
+];
+const get = (url) => fetch(url, { headers: { 'user-agent': 'Mozilla/5.0 (compatible; searxng-tool)' }, signal: AbortSignal.timeout(20000) });
+
+async function search({ query, time }) {
+  const url = new URL(`${base}/search`);
+  for (const [k, v] of Object.entries({ q: query, format: 'json', safesearch: safe, language, time_range: time })) if (v) url.searchParams.set(k, v);
+  const res = await get(url);
+  if (res.status === 403) throw new Error(`${base} refuses JSON. Add "json" to search.formats in its settings.yml and restart it.`);
+  if (!res.ok) throw new Error(`${base} answered ${res.status}.`);
+  const data = await res.json(), found = (data.results ?? []).slice(0, Number(results) || 5);
+  if (!found.length) return 'No results. Try other words.';
+  return found.map((r, i) => `${i + 1}. ${r.title}\n${r.url}${r.publishedDate ? `\n${r.publishedDate}` : ''}\n${(r.content ?? '').slice(0, 300)}`).join('\n\n');
 }
-function Get-McpConfig([string]$Old, [bool]$On) {
+
+const signs = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+const plain = (html) => html
+  .replace(/<(script|style|noscript|svg|head|nav|footer|template)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ')
+  .replace(/<(br|\/p|\/div|\/h[1-6]|\/li|\/tr|\/pre|\/section|\/article)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ')
+  .replace(/&(#x?[0-9a-f]+|\w+);/gi, (all, n) => { if (n[0] !== '#') return signs[n.toLowerCase()] ?? all; const c = /^#x/i.test(n) ? parseInt(n.slice(2), 16) : parseInt(n.slice(1), 10); return c > 0 && c <= 0x10ffff ? String.fromCodePoint(c) : all; })
+  .replace(/[ \t\r]+/g, ' ').replace(/ ?\n[\s]*/g, '\n').trim();
+async function read({ url, start = 0 }) {
+  if (!/^https?:\/\//i.test(url)) throw new Error('Only http and https addresses can be read.');
+  const res = await get(url), type = res.headers.get('content-type') ?? '';
+  if (!res.ok) throw new Error(`The page answered ${res.status}.`);
+  if (!/text|json|xml/i.test(type)) throw new Error(`This is not a text page (${type}).`);
+  const raw = await res.text(), page = /html/i.test(type) ? plain(raw) : raw, end = start + 8000;
+  return page.slice(start, end) + (page.length > end ? `\n(${page.length - end} more characters: start=${end})` : '');
+}
+
+async function answer(method, params) {
+  if (method === 'initialize') return { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'searxng', version: '1.0.0' } };
+  if (method === 'ping') return {};
+  if (method === 'tools/list') return { tools };
+  if (method !== 'tools/call') throw Object.assign(new Error(`Unknown method: ${method}`), { code: -32601 });
+  const run = { web_search: search, read_page: read }[params.name];
+  if (!run) throw Object.assign(new Error(`Unknown tool: ${params.name}`), { code: -32602 });
+  try { return { content: [{ type: 'text', text: await run(params.arguments ?? {}) }] }; }
+  catch (e) { return { isError: true, content: [{ type: 'text', text: `${e.message}${e.cause ? ` (${e.cause.code ?? e.cause.message})` : ''}` }] }; }
+}
+createInterface({ input: process.stdin }).on('line', async (line) => {
+  let m; try { m = JSON.parse(line); } catch { return; }
+  if (m.id === undefined || !m.method) return;
+  const reply = await answer(m.method, m.params ?? {}).then((result) => ({ result }), (e) => ({ error: { code: e.code ?? -32603, message: e.message } }));
+  process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: m.id, ...reply })}\n`);
+});
+'@
+function Get-SearxngAddress([string]$Text) {
+    $t = $Text.Trim(); if (-not $t) { return '' }
+    if ($t -notmatch '://') { $t = "http://$t" }
+    $u = $null
+    if (-not [Uri]::TryCreate($t, [UriKind]::Absolute, [ref]$u) -or @('http', 'https') -notcontains $u.Scheme -or -not $u.Host) { return '' }
+    return ($u.GetLeftPart([UriPartial]::Path) -replace '/search/?$', '').TrimEnd('/')
+}
+# What is wrong with a SearXNG server, or nothing when it answers.
+function Test-Searxng([string]$Url) {
+    try {
+        $r = Invoke-WebRequest -UseBasicParsing "$Url/search?q=test&format=json" -TimeoutSec 20
+        if ("$($r.Content)" -match '"results"') { return '' }
+        return 'Something answered there, but not SearXNG.'
+    } catch {
+        $status = 0; try { $status = [int]$_.Exception.Response.StatusCode } catch { $status = 0 }
+        if ($status -eq 403) { return 'It refuses JSON. Add "json" to search.formats in its settings.yml, restart it and try again.' }
+        return "No answer from there. $($_.Exception.Message)"
+    }
+}
+function Get-WebSearch([string]$Text) {
+    if (-not $Text) { return $null }
+    try { $c = $Text | ConvertFrom-Json } catch { return $null }
+    if (-not ($c.PSObject.Properties['mcpServers'] -and $c.mcpServers -and $c.mcpServers.PSObject.Properties['web-search'])) { return $null }
+    $e = $c.mcpServers.'web-search'
+    if (-not $e.PSObject.Properties['args'] -or @($e.args).Count -lt 5) { return @{ Kind = 'exa' } }
+    return @{ Kind = 'searxng'; Url = $e.args[1]; Results = [int]$e.args[2]; Safe = [int]$e.args[3]; Language = $e.args[4] }
+}
+function Get-McpConfig([string]$Old, $Search) {
     $c = New-Object PSObject
     if ($Old) { try { $c = $Old | ConvertFrom-Json } catch { return $Old } }   # not ours to repair
     if (-not $c.PSObject.Properties['mcpServers']) { $c | Add-Member -NotePropertyName mcpServers -NotePropertyValue (New-Object PSObject) }
     $c.mcpServers.PSObject.Properties.Remove('web-search')
-    if ($On) {
+    if ($Search) {
         $entry = @{ url = 'https://mcp.exa.ai/mcp'; exposure = 'direct'; description = 'Search the web and read pages. Ask for 3 to 5 results.' }
+        if ($Search.Kind -eq 'searxng') {
+            $entry = @{ command = $Search.Node; args = @($Search.Script, $Search.Url, "$($Search.Results)", "$($Search.Safe)", $Search.Language)   # Pi Roam takes no "env"
+                        exposure = 'direct'; description = 'Search the web and read pages.' }
+        }
         $c.mcpServers | Add-Member -NotePropertyName 'web-search' -NotePropertyValue $entry
     }
     return $c | ConvertTo-Json -Depth 20
 }
-function Set-WebSearch([string]$File, [bool]$On) {
+function Set-WebSearch([string]$File, $Search) {
     $old = ''; if (Test-Path -LiteralPath $File) { $old = [IO.File]::ReadAllText($File) }
-    if ($On -or (Test-WebSearch $old)) { Write-Text $File (Get-McpConfig $old $On) }
+    if ($Search -or (Get-WebSearch $old)) { Write-Text $File (Get-McpConfig $old $Search) }
+}
+function Read-Number([string]$Prompt, [int]$Default, [int]$Low, [int]$High) {
+    $n = 0; $a = Read-Choice "$Prompt [$Default]" "$Default"
+    if ([int]::TryParse($a, [ref]$n) -and $n -ge $Low -and $n -le $High) { return $n }
+    Caution "Not a number from $Low to $High, so it stays $Default."; return $Default
+}
+# Asks for a search server. $Last is the choice of an earlier run.
+function Read-WebSearch($Last) {
+    $own = @{ Kind = 'searxng'; Url = ''; Results = 5; Safe = 0; Language = 'all' }
+    if ($Last -and $Last.Kind -eq 'searxng') { $own = $Last }
+    $hint = 'y/N'; $default = 'n'; if ($own.Url) { $hint = 'Y/n'; $default = 'y' }
+    if ((Read-Choice "Do you have a SearXNG server? [$hint]" $default) -match '^(y|yes)$') {
+        while ($true) {
+            $ask = 'Its address, such as http://192.168.1.10:8080 (Enter to go without):'
+            if ($own.Url) { $ask = "Its address [$($own.Url)]:" }
+            $given = Read-Choice $ask $own.Url; if (-not $given) { break }
+            $own.Url = ''; $url = Get-SearxngAddress $given
+            if (-not $url) { Caution "'$given' is not a web address."; continue }
+            $problem = Test-Searxng $url
+            if ($problem) { Caution $problem; continue }
+            Ok 'SearXNG answers'; $own.Url = $url
+            $own.Results = Read-Number 'Results per search, 1 to 20. More take more of the context' $own.Results 1 20
+            $own.Safe = Read-Number 'Safe search: 0 off, 1 moderate, 2 strict' $own.Safe 0 2
+            $lang = Read-Choice "Language of the results, such as en or de, or all [$($own.Language)]" $own.Language
+            if ($lang -match '^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$') { $own.Language = $lang } else { Caution "'$lang' is not a language code, so it stays $($own.Language)." }
+            return $own
+        }
+    }
+    $hint = 'y/N'; $default = 'n'; if ($Last -and $Last.Kind -eq 'exa') { $hint = 'Y/n'; $default = 'y' }
+    Say ('    ' + (Paint 'Exa is a public search service that needs no account. What the model searches for goes to exa.ai.' $Dim))
+    if ((Read-Choice "Search the web through Exa? [$hint]" $default) -match '^(y|yes)$') { return @{ Kind = 'exa' } }
+    return $null
 }
 
 # Pi's settings, on top of what is there: the person's own choices stay.
@@ -1026,15 +1143,21 @@ function Invoke-Deployment {
     $sizeGB = (Get-ModelSize $pick) / 1GB
     $dir = Get-TargetDir ($sizeGB + 12)
     # Only for models with room for the results. A second run suggests what was chosen before.
-    $search = $false; $canSearch = (Get-ContextSize $pick $sys.VramGB) -ge $PiPackagesFrom; $mcp = Join-Path $dir 'pi\mcp.json'
+    $search = $null; $canSearch = (Get-ContextSize $pick $sys.VramGB) -ge $PiPackagesFrom; $mcp = Join-Path $dir 'pi\mcp.json'
     if ($canSearch) {
-        $search = [bool]$WebSearch -or ((Test-Path -LiteralPath $mcp) -and (Test-WebSearch ([IO.File]::ReadAllText($mcp))))
-        if (-not $CheckOnly -and -not $WebSearch) {
-            $hint = 'y/N'; $default = 'n'; if ($search) { $hint = 'Y/n'; $default = 'y' }
-            Say ('    ' + (Paint 'Web search is optional. What the model searches for goes to exa.ai; the model itself stays on this PC.' $Dim))
-            $search = (Read-Choice "Let the model search the web? [$hint]" $default) -match '^(y|yes)$'
+        if (Test-Path -LiteralPath $mcp) { $search = Get-WebSearch ([IO.File]::ReadAllText($mcp)) }
+        if ($SearxngUrl) {
+            $url = Get-SearxngAddress $SearxngUrl; if (-not $url) { throw "'$SearxngUrl' is not a web address." }
+            $problem = Test-Searxng $url; if ($problem) { throw "SearXNG at ${url}: $problem" }
+            $before = $search; $search = @{ Kind = 'searxng'; Url = $url; Results = 5; Safe = 0; Language = 'all' }
+            if ($before -and $before.Kind -eq 'searxng') { $before.Url = $url; $search = $before }
         }
-    } elseif ($WebSearch) { Caution 'Web search needs a larger model than this one, so it stays off.' }
+        elseif ($WebSearch) { $search = @{ Kind = 'exa' } }
+        elseif (-not $CheckOnly -and -not $Yes) {
+            Say; Say ('  ' + (Paint 'WEB SEARCH' $White -Bold) + (Paint '  optional; the model itself stays on this PC' $Dim))
+            $search = Read-WebSearch $search
+        }
+    } elseif ($WebSearch -or $SearxngUrl) { Caution 'Web search needs a larger model than this one, so it stays off.' }
     $modelDir = Join-Path (Join-Path $dir 'models') $pick.Id
     $have = 0.0; $copies = @{}; $folders = @(Get-ModelFolders)
     foreach ($f in $pick.Files) {
@@ -1066,7 +1189,8 @@ function Invoke-Deployment {
     if ((Get-ContextSize $pick $sys.VramGB) -ge $PiPackagesFrom) { $extra += ', subagents, superpowers' }
     Row 'Plugins' "$extra (terminal)"
     Row 'Long chats' 'Shortened in time for this model, in both'
-    if ($search) { Row 'Web search' 'On. Searches go to exa.ai' } elseif ($canSearch) { Row 'Web search' 'Off' }
+    if ($search -and $search.Kind -eq 'searxng') { Row 'Web search' "Your SearXNG at $($search.Url), $($search.Results) results" }
+    elseif ($search) { Row 'Web search' 'Exa. Searches go to exa.ai' } elseif ($canSearch) { Row 'Web search' 'Off' }
     Row 'Work folder' $work
     Row 'Network' 'This PC only, protected by a random key.'
     if ($OnWindows -and $free -lt ($sizeGB - $have + 7)) {
@@ -1105,6 +1229,12 @@ function Invoke-Deployment {
     New-Item -ItemType Directory -Force -Path (Join-Path $dir 'pi') | Out-Null
     Write-Text (Join-Path $dir 'pi\models.json') (Get-PiModels $pick $port $context)
     Install-PiPlugins (Join-Path $dir 'pi') $context
+    if ($search -and $search.Kind -eq 'searxng') {
+        $search.Script = Join-Path $dir 'searxng.mjs'; $search.Node = ''
+        Write-Text $search.Script $SearxngCode
+        if ($roam) { $search.Node = $roam.Node } else { $n = Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -First 1; if ($n) { $search.Node = $n.Source } }
+        if (-not $search.Node) { Caution 'Web search needs Node.js, which was not found, so it stays off.'; $search = $null }
+    }
     Set-WebSearch $mcp $search
     # Always in the user's own profile: Pi Roam keeps chats and keys here.
     $roamData = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PiLocal\Roam'; $nodeExe = ''; $roamScript = ''

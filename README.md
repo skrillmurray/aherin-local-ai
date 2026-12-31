@@ -93,7 +93,12 @@ To switch plugins off, run `$env:PI_CODING_AGENT_DIR = "$env:LOCALAPPDATA\PiLoca
 
 ## Web search
 
-With the same larger models, the installer asks if the model may search the web. It is off unless you say yes. It uses [Exa](https://exa.ai)'s public server: no account needed, but use is limited. Your searches and the pages the model opens go to Exa. The model and your chats stay on your PC, apart from what the model puts in a search. Run the installer again to change your answer.
+With the same larger models, the installer offers web search, in both the browser and the terminal. It is off unless you choose one:
+
+- **Your own [SearXNG](https://docs.searxng.org) server.** It asks for the address, checks that it answers, then asks how many results to give, how strict safe search is, and the language. The server must allow JSON: `json` under `search.formats` in its `settings.yml`. Servers behind a sign-in don't work yet.
+- **[Exa](https://exa.ai)'s public server.** No account needed, but use is limited. Your searches and the pages the model opens go to Exa.
+
+The model and your chats stay on your PC, apart from what the model puts in a search. Run the installer again to change your answer.
 
 Smaller models don't get it, because one search can fill a fifth of their context or more.
 
@@ -105,7 +110,8 @@ Smaller models don't get it, because one search can fill a fifth of their contex
 | `-Model <id>` | Uses that model |
 | `-InstallDir D:\LocalAI` | Puts the engine, model and settings there |
 | `-Yes` | Takes the recommendation without asking |
-| `-WebSearch` | Turns on web search without asking, on larger models |
+| `-WebSearch` | Turns on web search through Exa without asking, on larger models |
+| `-SearxngUrl <address>` | The same through your own SearXNG server |
 | `-NoAnimation` | Skips the logo animation |
 | `-SimulateVramGB 8 -SimulateRamGB 16` | With `-CheckOnly`, shows what another PC would get |
 
