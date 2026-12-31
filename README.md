@@ -4,6 +4,8 @@ Turn a Windows gaming PC into a private AI workstation. The installer looks at y
 
 ![The installer scanning a PC and recommending a model](docs/preview.png)
 
+*A `-CheckOnly` preview for a simulated PC with an 8 GB card and 16 GB of memory.*
+
 ## Install
 
 You need Windows 10 (1809) or 11, 64-bit, and room for the model (1 to 32 GB).
@@ -82,3 +84,7 @@ pwsh tests/Test-Logic.ps1 -Network
 ```
 
 Every change also gets a full install of the smallest model on Windows, without a graphics card.
+
+## License
+
+The code is under the [MIT license](LICENSE). The Aherin Systems name and logo are not included in it: please replace them if you publish your own version. llama.cpp, Pi and the models have their own licenses.
