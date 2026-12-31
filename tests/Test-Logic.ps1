@@ -9,7 +9,7 @@ if ($errors.Count) { $errors; exit 1 }
 # Load the functions and tables only, not the part that runs.
 $OnWindows = $false; $Script:Fancy = $false; $Yes = $true; $InstallDir = ''
 foreach ($n in $ast.EndBlock.Statements) {
-    $isTable = $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$(Catalog|Engines|EngineBuild|Node|RoamVersion|Launcher|PiPlugins|PiPackages|PiPackagesFrom|PiMemory|PiPluginCode|SearxngCode|RoamPluginCode|AIApps|Glyphs|Blue|Good|Esc)$'
+    $isTable = $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$(Catalog|Engines|EngineBuild|Node|RoamVersion|SignedFrom|Launcher|PiPlugins|PiPackages|PiPackagesFrom|PiMemory|PiPluginCode|SearxngCode|RoamPluginCode|AIApps|Glyphs|Blue|Good|Esc)$'
     if ($isTable -or $n -is [Management.Automation.Language.FunctionDefinitionAst]) { . ([scriptblock]::Create($n.Extent.Text)) }
 }
 . ([scriptblock]::Create(($ast.EndBlock.Statements | Where-Object { $_.Extent.Text -match '^\$(Blue|Good|Ice|White|Dim|Warn|Bad) = ' } | ForEach-Object { $_.Extent.Text }) -join "`n"))
@@ -135,6 +135,13 @@ Remove-Item $spot -Recurse
 $text = $Launcher.Replace('@LLAMA@', "C:\Jo O''Neil\llama-server.exe").Replace('@NODE@', '')
 Check 'Reads the start script back' "$(Get-LauncherValue $text 'llama') [$(Get-LauncherValue $text 'node')]" "C:\Jo O'Neil\llama-server.exe []"
 Check 'One model on the card at a time' ($Launcher -match '--models-max 1 ') $true
+# Smart App Control blocks files without a signature, so it gets Unsloth's signed build.
+$amd = @([pscustomobject]@{ Name = 'AMD Radeon RX 7900 XTX'; VramGB = 24; Driver = '32.0.1' }); $nv = @([pscustomobject]@{ Name = 'NVIDIA GeForce RTX 3070'; VramGB = 8; Driver = '621.47' })
+Check 'AMD' ((Get-EngineOrder $amd 24) -join ',') 'vulkan,signed-vulkan,cpu,signed-cpu'
+Check 'AMD with Smart App Control' ((Get-EngineOrder $amd 24 $true) -join ',') 'signed-vulkan,signed-cpu'
+Check 'NVIDIA with Smart App Control' ((Get-EngineOrder $nv 8 $true) -join ',') 'signed-vulkan,signed-cpu'
+Check 'No card with Smart App Control' ((Get-EngineOrder @() 0 $true) -join ',') 'signed-cpu'
+foreach ($e in Get-EngineOrder $nv 8) { Check "The engine $e is in the table" $Engines.ContainsKey($e) $true }
 Check 'No brand in the plugins' (($PiMemory + $RoamPluginCode) -match 'aherin') $false
 
 Check 'Node pin' ($Node.Sha -match '^[0-9a-f]{64}$') $true

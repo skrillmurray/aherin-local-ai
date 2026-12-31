@@ -38,6 +38,17 @@ jobs:
           foreach ($n in $ast.EndBlock.Statements) { if ($n -is [Management.Automation.Language.FunctionDefinitionAst] -or $n.Extent.Text -match '^\$(Esc|Blue|Good|Ice|White|Dim|Warn|Bad) = ') { . ([scriptblock]::Create($n.Extent.Text)) } }
           $Script:Fancy = $false; $Yes = $true
           if (-not (Install-Runtime $env:RUNNER_TEMP)) { throw 'The runtime did not install' }
+      - name: The signed engine runs, and every file is signed
+        timeout-minutes: 4
+        shell: powershell
+        run: |
+          $ast = [Management.Automation.Language.Parser]::ParseFile("$PWD\Install-AherinLocalAI.ps1", [ref]$null, [ref]$null)
+          foreach ($n in $ast.EndBlock.Statements) { if ($n -is [Management.Automation.Language.FunctionDefinitionAst] -or $n.Extent.Text -match '^\$(Esc|Blue|Good|Ice|White|Dim|Warn|Bad|SignedFrom|Engines|EngineBuild) = ') { . ([scriptblock]::Create($n.Extent.Text)) } }
+          $Script:Fancy = $false; $Yes = $true; $OnWindows = $true; "Smart App Control here: $(Test-SmartAppControl)"
+          $box = "$env:RUNNER_TEMP\signed"; $exe = @(Install-Engine $box @('signed-vulkan', 'signed-cpu'))[-1]
+          if ($exe -notlike '*signed-cpu*') { throw "Unexpected engine: $exe" }
+          $bad = Get-ChildItem "$box\engine" -Recurse -Include *.exe, *.dll | Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -ne 'Valid' }
+          if ($bad) { $bad.FullName; throw 'Not validly signed' }
       - name: Pi answers through the local server
         shell: powershell
         run: |
