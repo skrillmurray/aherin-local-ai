@@ -117,7 +117,7 @@ To switch plugins off, run `$env:PI_CODING_AGENT_DIR = "$env:LOCALAPPDATA\PiLoca
 1. Stop everything, as above.
 2. Delete `%LOCALAPPDATA%\PiLocal` and both desktop shortcuts. This also deletes your Pi Roam chats. If the plan showed another folder, delete that too.
 3. Keep or delete the `PiWork` folder with your work.
-4. To remove Pi: `npm uninstall -g @earendil-works/pi-coding-agent`
+4. To remove Pi too, delete `.pi` in your user folder. This also deletes its settings and terminal chats, including those of a Pi you had before. If Pi was installed with npm: `npm uninstall -g @earendil-works/pi-coding-agent`
 
 ## Testing
 

@@ -9,7 +9,7 @@ if ($errors.Count) { $errors; exit 1 }
 # Load the functions and tables only, not the part that runs.
 $OnWindows = $false; $Script:Fancy = $false; $Yes = $true; $InstallDir = ''
 foreach ($n in $ast.EndBlock.Statements) {
-    $isTable = $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$(Catalog|Engines|EngineBuild|Node|RoamVersion|Launcher|PiPlugins|PiPackages|PiPackagesFrom|PiMemory|RoamPluginCode|AIApps|Glyphs|Blue|Good|Esc)$'
+    $isTable = $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$(Catalog|Engines|EngineBuild|Node|RoamVersion|Launcher|PiPlugins|PiPackages|PiPackagesFrom|PiMemory|PiPluginCode|RoamPluginCode|AIApps|Glyphs|Blue|Good|Esc)$'
     if ($isTable -or $n -is [Management.Automation.Language.FunctionDefinitionAst]) { . ([scriptblock]::Create($n.Extent.Text)) }
 }
 . ([scriptblock]::Create(($ast.EndBlock.Statements | Where-Object { $_.Extent.Text -match '^\$(Blue|Good|Ice|White|Dim|Warn|Bad) = ' } | ForEach-Object { $_.Extent.Text }) -join "`n"))
@@ -87,16 +87,17 @@ Remove-Item $box -Recurse
 foreach ($c in @(16384, '4096 4096'), @(24576, '6144 6144'), @(65536, '16384 16384'), @(131072, '16384 20000')) {
     $k = Get-Compaction $c[0]; Check "Compaction at $($c[0])" "$($k.reserveTokens) $($k.keepRecentTokens)" $c[1]
 }
-$old = '{"theme":"dark","extensions":["C:/mine.ts","C:/pi/todo.ts"],"packages":["npm:mine","npm:pi-subagents@0.91.0"],"compaction":{"enabled":false}}'
-$n = Get-PiSettings $old 24576 @('C:/pi/todo.ts', 'C:/pi/question.ts') | ConvertFrom-Json
-Check 'Pi settings keep what the person set' "$($n.theme) $($n.compaction.enabled) $($n.packages -join ',')" 'dark False npm:mine'
-Check 'Pi settings get the plugins once' ($n.extensions -join ' ') 'C:/mine.ts C:/pi/todo.ts C:/pi/question.ts'
+$old = '{"theme":"dark","extensions":["C:/mine.ts"],"packages":["npm:mine","npm:pi-subagents@0.91.0"],"compaction":{"enabled":false}}'
+$n = Get-PiSettings $old 24576 | ConvertFrom-Json
+Check 'Pi settings keep what the person set' "$($n.theme) $($n.compaction.enabled) $($n.packages -join ',') $($n.extensions -join ',')" 'dark False npm:mine C:/mine.ts'
 Check 'Pi settings get the compaction' "$($n.compaction.reserveTokens) $($n.compaction.keepRecentTokens)" '6144 6144'
-Check 'Big packages stay with a big context' ((Get-PiSettings $old 65536 @() | ConvertFrom-Json).packages -join ',') 'npm:mine,npm:pi-subagents@0.91.0'
-Check 'One plugin is still a list' ((Get-PiSettings '' 16384 @('C:/a.ts')) -match '"extensions":\s*\[') $true
-Check 'Unreadable Pi settings are replaced' ((Get-PiSettings '{oops' 16384 @() | ConvertFrom-Json).compaction.reserveTokens) 4096
+Check 'Big packages stay with a big context' ((Get-PiSettings $old 65536 | ConvertFrom-Json).packages -join ',') 'npm:mine,npm:pi-subagents@0.91.0'
+Check 'Unreadable Pi settings are replaced' ((Get-PiSettings '{oops' 16384 | ConvertFrom-Json).compaction.reserveTokens) 4096
 $spot = Join-Path ([IO.Path]::GetTempPath()) "plugins-$PID"; $null = New-Item -ItemType Directory $spot
 $made = Write-RoamPlugin $spot 24576
+$null = Write-PiPlugins $spot; $files = @(Get-ChildItem "$spot/extensions" -File | ForEach-Object { $_.Name })
+Check 'One file per Pi plugin, and the memory' "$($files.Count) $($files -contains 'plan-mode.ts') $($files -contains 'memory.ts')" '12 True True'
+Check 'A plugin file loads the one in Pi' ((Get-Content "$spot/extensions/plan-mode.ts" -Raw).Contains('"plan-mode/index.ts"')) $true
 Check 'Roam plugin' "$((Get-Content "$made/plugin.json" -Raw | ConvertFrom-Json).name) $((Get-Content "$made/worker.ts" -Raw) -match 'reserveTokens: 6144, keepRecentTokens: 6144, backgroundTokens: 0')" 'this-pc.compaction True'
 $r = Get-RoamConfig 9941 'C:/w' $made | ConvertFrom-Json
 Check 'Roam loads it' "$($r.plugins.sources -join ',') $($r.port)" "$made 9941"

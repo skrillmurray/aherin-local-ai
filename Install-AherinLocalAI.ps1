@@ -727,7 +727,7 @@ export default function memory(pi: ExtensionAPI) {
 '@
 
 # Pi's settings, on top of what is there: the person's own choices stay.
-function Get-PiSettings([string]$Old, [int]$Context, [string[]]$Plugins) {
+function Get-PiSettings([string]$Old, [int]$Context) {
     $set = $null
     if ($Old) { try { $set = $Old | ConvertFrom-Json } catch { $set = $null } }
     if ($set -isnot [Management.Automation.PSCustomObject]) { $set = New-Object PSObject }
@@ -735,31 +735,35 @@ function Get-PiSettings([string]$Old, [int]$Context, [string[]]$Plugins) {
     if ($set.PSObject.Properties['compaction'] -and $set.compaction) { $compaction = $set.compaction }
     foreach ($e in (Get-Compaction $Context).GetEnumerator()) { $compaction | Add-Member -NotePropertyName $e.Key -NotePropertyValue $e.Value -Force }
     $set | Add-Member -NotePropertyName compaction -NotePropertyValue $compaction -Force
-    $list = @(); if ($set.PSObject.Properties['extensions']) { $list = @($set.extensions) }
-    $list += @($Plugins | Where-Object { $list -notcontains $_ })
-    $set | Add-Member -NotePropertyName extensions -NotePropertyValue @($list | Where-Object { $_ }) -Force
     # A smaller model than last time has no room for the big ones.
     if ($Context -lt $PiPackagesFrom -and $set.PSObject.Properties['packages']) { $set.packages = @($set.packages | Where-Object { $PiPackages -notcontains $_ }) }
     return $set | ConvertTo-Json -Depth 20
 }
 
-# The plugins inside the installed Pi. npm puts its packages beside the pi command.
-function Find-PiPlugins {
-    $pi = Get-Command pi -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $pi) { return @() }
-    $folder = Join-Path (Split-Path $pi.Source) 'node_modules\@earendil-works\pi-coding-agent\examples\extensions'
-    return @($PiPlugins | ForEach-Object { Join-Path $folder $_ } | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { $_.Replace('\', '/') })
+# One small file per plugin. It asks the running Pi where its own copy is, because that folder changes with every update.
+$PiPluginCode = @'
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { type ExtensionAPI, getExamplesPath } from "@earendil-works/pi-coding-agent";
+
+// Loads a plugin that comes with Pi.
+export default async function load(pi: ExtensionAPI) {
+	const file = join(getExamplesPath(), "extensions", "@PLUGIN@");
+	if (existsSync(file)) await (await import(file)).default(pi);
+}
+'@
+function Write-PiPlugins([string]$PiDir) {
+    $folder = Join-Path $PiDir 'extensions'; New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    Write-Text (Join-Path $folder 'memory.ts') $PiMemory
+    foreach ($p in $PiPlugins) { Write-Text (Join-Path $folder "$($p -replace '(/index)?\.ts$', '').ts") $PiPluginCode.Replace('@PLUGIN@', $p) }
 }
 
 function Install-PiPlugins([string]$PiDir, [int]$Context) {
-    New-Item -ItemType Directory -Force -Path (Join-Path $PiDir 'extensions') | Out-Null
-    Write-Text (Join-Path $PiDir 'extensions\memory.ts') $PiMemory
+    Write-PiPlugins $PiDir
     $file = Join-Path $PiDir 'settings.json'; $old = ''
     if (Test-Path -LiteralPath $file) { $old = [IO.File]::ReadAllText($file) }
-    $found = @(Find-PiPlugins)
-    if ($found.Count -lt $PiPlugins.Count) { Caution "Found $($found.Count) of the $($PiPlugins.Count) plugins that come with Pi. Pi works without the others." }
-    Write-Text $file (Get-PiSettings $old $Context $found)
-    $names = @('memory') + @($found | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension(($_ -replace '/index\.ts$', '')) })
+    Write-Text $file (Get-PiSettings $old $Context)
+    $names = @('memory') + @($PiPlugins | ForEach-Object { $_ -replace '(/index)?\.ts$', '' })
     if ($Context -ge $PiPackagesFrom) {
         $before = $env:PI_CODING_AGENT_DIR; $env:PI_CODING_AGENT_DIR = $PiDir
         $ErrorActionPreference = 'Continue'   # Pi and npm write notes to the error stream
