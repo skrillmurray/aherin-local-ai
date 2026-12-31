@@ -20,6 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Full install, in Windows PowerShell 5.1
+        timeout-minutes: 10
         shell: cmd
         run: powershell -NoProfile -ExecutionPolicy Bypass -File Install-AherinLocalAI.ps1 -Yes -Model qwen3.5-0.8b-q8 -InstallDir "%RUNNER_TEMP%\Local AI" -Verbose
       - name: Pi answers through the local server
@@ -52,6 +53,7 @@ jobs:
           path: ${{ runner.temp }}/browser/roam.png
           if-no-files-found: ignore
       - name: Second run reuses what is there
+        timeout-minutes: 8
         shell: cmd
         run: powershell -NoProfile -ExecutionPolicy Bypass -File Install-AherinLocalAI.ps1 -Yes -Model qwen3.5-0.8b-q8 -InstallDir "%RUNNER_TEMP%\Local AI"
       - name: Stop ends both servers

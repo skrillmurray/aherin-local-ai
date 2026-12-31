@@ -643,6 +643,9 @@ if (-not (Test-Up)) {
 if ($ServerOnly) { exit 0 }
 if ($node -and -not $Terminal) {
     Write-Host 'Opening Pi...' -ForegroundColor Cyan
+    # Started on its own first: a background server would hold this window's output open for good.
+    $p = Start-Process -FilePath $node -WindowStyle Hidden -PassThru -ArgumentList "`"$roam`" start --dir `"$roamData`""
+    [void]$p.WaitForExit(90000)
     $ErrorActionPreference = 'Continue'   # Pi Roam writes notes to the error stream
     $said = @(& $node $roam login --link --dir $roamData 2>&1 | ForEach-Object { "$_" }) -join "`n"
     $ErrorActionPreference = 'Stop'
