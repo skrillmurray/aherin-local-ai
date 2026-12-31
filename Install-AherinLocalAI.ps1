@@ -17,6 +17,7 @@ param(
     [switch]$Yes,                       # Accept the recommended model and plan without asking
     [switch]$WebSearch,                 # Larger models: web search through Exa, without asking
     [string]$SearxngUrl,                # Larger models: web search through your own SearXNG server
+    [switch]$PluginsOnly,               # With a finished install: only plugins, web search and settings
     [switch]$NoAnimation,
     [double]$SimulateVramGB = -1,       # With -CheckOnly: pretend, to see what another PC would get
     [double]$SimulateRamGB = -1
@@ -474,6 +475,20 @@ function Get-InstalledModel([string]$Dir) {
 }
 
 # Folders where other apps keep models in the same file format.
+# Every model from the list whose files are all downloaded and checked.
+function Get-InstalledModels([string]$Dir) {
+    return @($Catalog | Where-Object {
+        $m = $_
+        -not @($m.Files | Where-Object {
+            $t = Join-Path (Join-Path (Join-Path $Dir 'models') $m.Id) (Split-Path $_.Path -Leaf)
+            (Get-OpenLength $t) -ne $_.Size -or -not (Test-Path -LiteralPath "$t.verified")
+        }).Count
+    })
+}
+# A path an earlier run wrote into its start script.
+function Get-LauncherValue([string]$Text, [string]$Name) {
+    return [regex]::Match($Text, "\`$$Name = '((?:[^']|'')*)'").Groups[1].Value.Replace("''", "'")
+}
 function Get-ModelFolders {
     $me = [Environment]::GetFolderPath('UserProfile')
     $list = @("$me\.lmstudio\models", "$me\.cache\lm-studio\models", "$me\.cache\huggingface\hub", (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'llama.cpp'))
@@ -691,12 +706,17 @@ function Get-ContextSize($M, [double]$Vram) {
 
 # Pi's description of the model. It lives in a settings folder of its own, so an existing Pi keeps its setup.
 # Pi reads the key from the environment; Pi Roam runs in the background and needs the key itself.
-function Get-PiModels($M, [int]$Port, [int]$Context, [string]$Key = '$LLAMA_API_KEY') {
-    $entry = @{ id = $M.Id; name = $M.Name; input = @('text'); contextWindow = $Context; maxTokens = [int]($Context / 2)
-                cost = @{ input = 0; output = 0; cacheRead = 0; cacheWrite = 0 }
-                compat = @{ supportsStore = $false; supportsDeveloperRole = $false; supportsReasoningEffort = $false; maxTokensField = 'max_tokens' } }
-    if ($M.Family -ne 'muse') { $entry.reasoning = $true; $entry.compat.thinkingFormat = 'qwen-chat-template' }
-    return @{ providers = @{ 'this-pc' = @{ baseUrl = "http://127.0.0.1:$Port/v1"; api = 'openai-completions'; apiKey = $Key; models = @($entry) } } } | ConvertTo-Json -Depth 8
+function Get-PiModels($Models, [int]$Port, [int[]]$Contexts, [string]$Key = '$LLAMA_API_KEY') {
+    $i = 0
+    $list = @(foreach ($m in @($Models)) {
+        $c = $Contexts[$i]; $i++
+        $entry = @{ id = $m.Id; name = $m.Name; input = @('text'); contextWindow = $c; maxTokens = [int]($c / 2)
+                    cost = @{ input = 0; output = 0; cacheRead = 0; cacheWrite = 0 }
+                    compat = @{ supportsStore = $false; supportsDeveloperRole = $false; supportsReasoningEffort = $false; maxTokensField = 'max_tokens' } }
+        if ($m.Family -ne 'muse') { $entry.reasoning = $true; $entry.compat.thinkingFormat = 'qwen-chat-template' }
+        $entry
+    })
+    return @{ providers = @{ 'this-pc' = @{ baseUrl = "http://127.0.0.1:$Port/v1"; api = 'openai-completions'; apiKey = $Key; models = $list } } } | ConvertTo-Json -Depth 8
 }
 
 # When to shorten a long chat (compaction), and how much of its end to keep. Pi's own numbers, 16384 and 20000, are
@@ -893,13 +913,18 @@ function Read-WebSearch($Last) {
 }
 
 # Pi's settings, on top of what is there: the person's own choices stay.
-function Get-PiSettings([string]$Old, [int]$Context) {
+function Get-PiSettings([string]$Old, [int]$Context, $Contexts = @{}) {
     $set = $null
     if ($Old) { try { $set = $Old | ConvertFrom-Json } catch { $set = $null } }
     if ($set -isnot [Management.Automation.PSCustomObject]) { $set = New-Object PSObject }
     $compaction = New-Object PSObject
     if ($set.PSObject.Properties['compaction'] -and $set.compaction) { $compaction = $set.compaction }
     foreach ($e in (Get-Compaction $Context).GetEnumerator()) { $compaction | Add-Member -NotePropertyName $e.Key -NotePropertyValue $e.Value -Force }
+    # Each model its own numbers. Entries for other providers are the person's.
+    $each = New-Object PSObject
+    if ($compaction.PSObject.Properties['modelOverrides']) { foreach ($p in $compaction.modelOverrides.PSObject.Properties) { if ($p.Name -notlike 'this-pc/*') { $each | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value } } }
+    foreach ($id in $Contexts.Keys) { $each | Add-Member -NotePropertyName "this-pc/$id" -NotePropertyValue (Get-Compaction $Contexts[$id]) }
+    $compaction | Add-Member -NotePropertyName modelOverrides -NotePropertyValue $each -Force
     $set | Add-Member -NotePropertyName compaction -NotePropertyValue $compaction -Force
     # A smaller model than last time has no room for the big ones.
     if ($Context -lt $PiPackagesFrom -and $set.PSObject.Properties['packages']) { $set.packages = @($set.packages | Where-Object { $PiPackages -notcontains $_ }) }
@@ -924,11 +949,11 @@ function Write-PiPlugins([string]$PiDir) {
     foreach ($p in $PiPlugins) { Write-Text (Join-Path $folder "$($p -replace '(/index)?\.ts$', '').ts") $PiPluginCode.Replace('@PLUGIN@', $p) }
 }
 
-function Install-PiPlugins([string]$PiDir, [int]$Context) {
+function Install-PiPlugins([string]$PiDir, [int]$Context, $Contexts = @{}) {
     Write-PiPlugins $PiDir
     $file = Join-Path $PiDir 'settings.json'; $old = ''
     if (Test-Path -LiteralPath $file) { $old = [IO.File]::ReadAllText($file) }
-    Write-Text $file (Get-PiSettings $old $Context)
+    Write-Text $file (Get-PiSettings $old $Context $Contexts)
     $names = @('memory') + @($PiPlugins | ForEach-Object { $_ -replace '(/index)?\.ts$', '' })
     if ($Context -ge $PiPackagesFrom) {
         $before = $env:PI_CODING_AGENT_DIR; $env:PI_CODING_AGENT_DIR = $PiDir
@@ -1002,11 +1027,7 @@ function Get-Preset($M, [string]$Folder, [double]$Vram) {
         }
     }
     return @"
-; Written by the installer. Running it again replaces this file.
-version = 1
-
 [$($M.Id)]
-load-on-startup = true
 parallel = 1
 jinja = true
 flash-attn = on
@@ -1018,6 +1039,17 @@ $($set -join "`n")
 }
 
 # Starts the server if needed, then Pi Roam or Pi. The desktop shortcuts run this.
+# The engine's list of models. The first one loads right away, the others when they are chosen.
+function Get-Presets($Models, [string]$Root, [double]$Vram) {
+    $i = 0
+    $parts = @(foreach ($m in @($Models)) {
+        $p = Get-Preset $m (Join-Path $Root $m.Id) $Vram
+        if ($i -eq 0) { $p = $p.Replace("[$($m.Id)]", "[$($m.Id)]`nload-on-startup = true") }
+        $i++; $p
+    })
+    return "; Written by the installer. Running it again replaces this file.`nversion = 1`n`n" + ($parts -join "`n")
+}
+
 $Launcher = @'
 # Starts the local AI server and opens Pi Roam in the browser.
 #   -Terminal    open Pi in this window instead        -ShowLink    print the sign-in link, don't open it
@@ -1041,7 +1073,7 @@ $env:LLAMA_API_KEY = [IO.File]::ReadAllText("$dir\api-key.txt").Trim()
 function Test-Up { try { return @((Invoke-RestMethod "http://127.0.0.1:$port/v1/models" -TimeoutSec 3 -Headers @{ Authorization = "Bearer $env:LLAMA_API_KEY" }).data | ForEach-Object { $_.id }) -contains $model } catch { return $false } }
 if (-not (Test-Up)) {
     Write-Host 'Starting the local AI server...' -ForegroundColor Cyan
-    Start-Process -FilePath $llama -WindowStyle Minimized -WorkingDirectory $dir -ArgumentList "--host 127.0.0.1 --port $port --models-preset `"$dir\models.ini`""
+    Start-Process -FilePath $llama -WindowStyle Minimized -WorkingDirectory $dir -ArgumentList "--host 127.0.0.1 --port $port --models-max 1 --models-preset `"$dir\models.ini`""
     for ($i = 0; $i -lt 60 -and -not (Test-Up); $i++) { Start-Sleep 1 }
     if (-not (Test-Up)) { Write-Host 'The server did not start. Look at its window in the taskbar for the reason.' -ForegroundColor Yellow; if (-not ($ServerOnly -or $ShowLink)) { Read-Host 'Press Enter to close' }; exit 1 }
 }
@@ -1105,12 +1137,25 @@ function Invoke-Deployment {
     if ($sys.Gpus.Count) { foreach ($g in $sys.Gpus) { Row 'Graphics' ('{0}, {1:N0} GB, driver {2}' -f $g.Name, $g.VramGB, $g.Driver) $White } }
     else { Row 'Graphics' 'No graphics card with its own memory found' $Warn }
     $current = Get-TargetDir 0; $installed = Get-InstalledModel $current
+    $mine = @(Get-InstalledModels $current); $now = $mine | Where-Object { $_.Id -eq $installed } | Select-Object -First 1
     if ($installed) { Row 'Already here' "Your earlier install, with the model $installed" $Good }
+    if ($mine.Count -gt 1) { Row 'Models here' (($mine | ForEach-Object { $_.Name }) -join '; ') $Good }
     $apps = @(Get-InstalledAI); $busy = @(Get-RunningAI @(Get-Process | Select-Object Name, Path) $current)
     if ($apps.Count) { Row 'Other AI apps' ($apps -join ', ') }
     if ($busy.Count) { Caution "$($busy -join ' and ') is running and may hold the graphics card or its memory. Close it for full speed." }
     if (-not $OnWindows -and -not $CheckOnly) { throw 'This installs on Windows only. Use -CheckOnly to preview it here.' }
     if ($OnWindows -and $sys.Build -lt 17763) { throw 'This needs Windows 10 version 1809 or newer.' }
+
+    # With a finished install, the model can stay as it is.
+    $keep = $false; $only = [bool]$PluginsOnly
+    if ($only -and -not $now) { throw 'There is no finished install to add plugins to. Run this without -PluginsOnly.' }
+    if ($now -and -not ($only -or $CheckOnly -or $Model -or $Yes)) {
+        Say; Say ('  ' + (Paint 'YOU ALREADY HAVE A MODEL' $White -Bold) + '  ' + (Paint $now.Name $Good)); Say
+        foreach ($t in "1  Keep it, and update everything else", "2  Add another model, or switch to one", "3  Plugins and web search only") { Say ('    ' + (Paint $t.Substring(0, 1) $Blue -Bold) + (Paint $t.Substring(1) $Ice)) }
+        $a = Read-Choice 'Press Enter for 1, or type a number:' '1'
+        if (@('1', '2', '3') -notcontains $a) { throw "'$a' is not in the list. Nothing was changed." }
+        $keep = $a -eq '1'; $only = $a -eq '3'
+    }
 
     Section 2 'Model match'
     $options = @(Get-Options $sys.VramGB $sys.RamGB)
@@ -1120,16 +1165,17 @@ function Invoke-Deployment {
         if (-not $pick) { throw "Unknown model '$Model'. Choose one of: $(($Catalog | ForEach-Object { $_.Id }) -join ', ')" }
         if (@($options | ForEach-Object { $_.Id }) -notcontains $Model) { Caution 'This model is larger than this PC suits. It may be very slow or fail to load.' }
     }
+    if ($keep -or $only) { $pick = $now; $options = @(); Row 'Model' "$($now.Name), as it is" $White }
     $i = 0
     foreach ($m in $options) {
         $i++; $tag = ''; $color = $Ice
         if ($m.Id -eq $pick.Id) { $color = $White; $tag = Paint '  << SELECTED' $Good -Bold }
-        if ($m.Id -eq $installed) { $tag += Paint '  installed' $Good }
+        if (@($mine | ForEach-Object { $_.Id }) -contains $m.Id) { $tag += Paint '  installed' $Good }
         Say ('    ' + (Paint "$i" $Blue -Bold) + '  ' + (Paint $m.Name.PadRight(30) $color) + (Paint ('{0,5:N1} GB download   coding test {1,5}' -f ((Get-ModelSize $m) / 1e9), $m.Test) $Dim) + $tag)
         $note = $m.Note; if (-not (Test-OnCard $m $sys.VramGB $sys.RamGB)) { $note += ' Runs on the processor here, so slowly.' }
         Say ('       ' + (Paint $note $Dim))
     }
-    Say ('    ' + (Paint 'Coding test: share of hard terminal tasks solved. Full-size models were tested, so expect a bit less.' $Dim))
+    if ($options.Count) { Say ('    ' + (Paint 'Coding test: share of hard terminal tasks solved. Full-size models were tested, so expect a bit less.' $Dim)) }
     if ($sys.VramGB -lt 3.9) { Caution 'Without a gaming graphics card, expect less than the 40-60 tokens per second goal.' }
     if (-not $CheckOnly -and -not $Model -and $options.Count -gt 1) {
         $a = Read-Choice 'Press Enter for the selected model, or type a number:' ''
@@ -1142,6 +1188,7 @@ function Invoke-Deployment {
 
     $sizeGB = (Get-ModelSize $pick) / 1GB
     $dir = Get-TargetDir ($sizeGB + 12)
+    $all = @($pick) + @($mine | Where-Object { $_.Id -ne $pick.Id })
     # Only for models with room for the results. A second run suggests what was chosen before.
     $search = $null; $canSearch = (Get-ContextSize $pick $sys.VramGB) -ge $PiPackagesFrom; $mcp = Join-Path $dir 'pi\mcp.json'
     if ($canSearch) {
@@ -1176,6 +1223,7 @@ function Invoke-Deployment {
 
     Section 3 'Deployment plan'
     Row 'Model' ('{0}, {1:N1} GB' -f $pick.Name, ($sizeGB * 1GB / 1e9)) $White
+    if ($all.Count -gt 1) { Row 'Also in Pi' ((@($all | Select-Object -Skip 1) | ForEach-Object { $_.Name }) -join '; ') }
     if ($copies.Count) { Row 'Reusing' "$($copies.Count) of $(@($pick.Files).Count) model files that are already on this PC" $Good }
     elseif ($have -ge $sizeGB - 0.001) { Row 'Download' 'None, the model is already here' $Good }
     elseif ($have -gt 0.01) { Row 'Download' ('Continues: {0:N1} GB of {1:N1} GB is here' -f ($have * 1GB / 1e9), ($sizeGB * 1GB / 1e9)) $Good }
@@ -1193,42 +1241,53 @@ function Invoke-Deployment {
     elseif ($search) { Row 'Web search' 'Exa. Searches go to exa.ai' } elseif ($canSearch) { Row 'Web search' 'Off' }
     Row 'Work folder' $work
     Row 'Network' 'This PC only, protected by a random key.'
-    if ($OnWindows -and $free -lt ($sizeGB - $have + 7)) {
+    if ($OnWindows -and -not $only -and $free -lt ($sizeGB - $have + 7)) {
         throw ('Not enough disk space: this needs about {0:N0} GB free. Pick a smaller model, or another drive with -InstallDir D:\LocalAI.' -f ($sizeGB - $have + 7))
     }
     if (@(Get-Process llama-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) }).Count) { Caution 'Your local AI is running. Installing restarts it, so let Pi finish first.' }
     if ($CheckOnly) { Say; Ok 'Check finished. Nothing was changed.'; return }
+    if ($only) { Say ('    ' + (Paint 'Only the plugins, web search and settings change. Nothing else is installed or updated.' $Dim)) }
     if ((Read-Choice 'Deploy now? [Y/n]' 'y') -notmatch '^(y|yes)$') { Say; Ok 'Cancelled. Nothing was changed.'; return }
 
     Section 4 'Installing'
     New-Item -ItemType Directory -Force -Path $modelDir, $work | Out-Null
     # Stop what an earlier run of this script started, so its files and settings can change.
-    $start = Join-Path $dir 'Start-Pi.ps1'
+    $start = Join-Path $dir 'Start-Pi.ps1'; $llama = ''; $roam = $null
+    if ($only) {
+        if (-not (Test-Path -LiteralPath $start)) { throw 'The start script is missing. Run this again and choose 1.' }
+        $was = [IO.File]::ReadAllText($start); $llama = Get-LauncherValue $was 'llama'
+        $roam = [pscustomobject]@{ Node = Get-LauncherValue $was 'node'; Script = Get-LauncherValue $was 'roam' }
+        if (-not $roam.Node -or -not (Test-Path -LiteralPath $roam.Node)) { $roam = $null }
+        if (-not $llama -or -not (Test-Path -LiteralPath $llama) -or -not $hasPi) { throw 'Part of the earlier install is missing. Run this again and choose 1.' }
+    }
     if ((Test-Path -LiteralPath $start) -and [IO.File]::ReadAllText($start).Contains('[switch]$Stop')) { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $start -Stop | Out-Null }
     Get-Process llama-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Join-Path $dir 'engine')) } | Stop-Process -Force
-    $llama = Install-Engine $dir $engine
-    if (-not $hasPi) {
-        Invoke-OfficialInstaller 'https://pi.dev/install.ps1'
-        if (-not (Get-Command pi -ErrorAction SilentlyContinue)) { throw 'Pi was not installed. Its messages above say why. Run this again afterwards.' }
-    }
-    Ok 'Pi is ready'
-    $bash = @("$env:ProgramFiles\Git", "$env:USERPROFILE\.pi\agent\win-git-bash", "$env:LOCALAPPDATA\Programs\Git") | Where-Object { Test-Path -LiteralPath "$_\bin\bash.exe" }
-    if (-not $bash) { Caution 'Git Bash was not found. Pi can chat, but needs it to run commands. To add it: winget install Git.Git' }
-    $roam = Install-Roam $dir
-    foreach ($f in $pick.Files) {
-        $t = Join-Path $modelDir (Split-Path $f.Path -Leaf)
-        if ($copies.ContainsKey($t)) {
-            Say ('    ' + (Paint "Checking the copy in $($copies[$t])" $Dim))
-            if (Use-LocalCopy $copies[$t] $t $f.Sha) { Ok 'It is the right one, so nothing to download' } else { Caution 'It is a different version, so this downloads its own.' }
+    if (-not $only) {
+        $llama = Install-Engine $dir $engine
+        if (-not $hasPi) {
+            Invoke-OfficialInstaller 'https://pi.dev/install.ps1'
+            if (-not (Get-Command pi -ErrorAction SilentlyContinue)) { throw 'Pi was not installed. Its messages above say why. Run this again afterwards.' }
         }
-        Get-ModelFile "https://huggingface.co/$($f.Repo)/resolve/$($f.Commit)/$($f.Path)" $t $f.Size $f.Sha
+        Ok 'Pi is ready'
+        $bash = @("$env:ProgramFiles\Git", "$env:USERPROFILE\.pi\agent\win-git-bash", "$env:LOCALAPPDATA\Programs\Git") | Where-Object { Test-Path -LiteralPath "$_\bin\bash.exe" }
+        if (-not $bash) { Caution 'Git Bash was not found. Pi can chat, but needs it to run commands. To add it: winget install Git.Git' }
+        $roam = Install-Roam $dir
+        foreach ($f in $pick.Files) {
+            $t = Join-Path $modelDir (Split-Path $f.Path -Leaf)
+            if ($copies.ContainsKey($t)) {
+                Say ('    ' + (Paint "Checking the copy in $($copies[$t])" $Dim))
+                if (Use-LocalCopy $copies[$t] $t $f.Sha) { Ok 'It is the right one, so nothing to download' } else { Caution 'It is a different version, so this downloads its own.' }
+            }
+            Get-ModelFile "https://huggingface.co/$($f.Repo)/resolve/$($f.Commit)/$($f.Path)" $t $f.Size $f.Sha
+        }
     }
 
     $port = Select-Port 9931; $key = Get-ApiKey $dir; $context = Get-ContextSize $pick $sys.VramGB
-    Write-Text (Join-Path $dir 'models.ini') (Get-Preset $pick $modelDir $sys.VramGB)
+    $sizes = @($all | ForEach-Object { Get-ContextSize $_ $sys.VramGB }); $contexts = @{}; for ($i = 0; $i -lt $all.Count; $i++) { $contexts[$all[$i].Id] = $sizes[$i] }
+    Write-Text (Join-Path $dir 'models.ini') (Get-Presets $all (Join-Path $dir 'models') $sys.VramGB)
     New-Item -ItemType Directory -Force -Path (Join-Path $dir 'pi') | Out-Null
-    Write-Text (Join-Path $dir 'pi\models.json') (Get-PiModels $pick $port $context)
-    Install-PiPlugins (Join-Path $dir 'pi') $context
+    Write-Text (Join-Path $dir 'pi\models.json') (Get-PiModels $all $port $sizes)
+    Install-PiPlugins (Join-Path $dir 'pi') $context $contexts
     if ($search -and $search.Kind -eq 'searxng') {
         $search.Script = Join-Path $dir 'searxng.mjs'; $search.Node = ''
         Write-Text $search.Script $SearxngCode
@@ -1243,9 +1302,11 @@ function Invoke-Deployment {
     if ($roam) {
         $nodeExe = $roam.Node; $roamScript = $roam.Script
         New-Item -ItemType Directory -Force -Path $roamData | Out-Null
-        Write-Text (Join-Path $roamData 'models.json') (Get-PiModels $pick $port $context $key)
+        Write-Text (Join-Path $roamData 'models.json') (Get-PiModels $all $port $sizes $key)
         Set-WebSearch (Join-Path $roamData 'mcp.json') $search
-        Write-Text (Join-Path $roamData 'pi.json') (Get-RoamConfig (Select-Port 9941) $work (Write-RoamPlugin $dir $context))
+        # Pi Roam can't tell the models apart here, so the smallest context decides.
+        $least = [int]($sizes | Measure-Object -Minimum).Minimum
+        Write-Text (Join-Path $roamData 'pi.json') (Get-RoamConfig (Select-Port 9941) $work (Write-RoamPlugin $dir $least))
     }
     $text = $Launcher.Replace('@DIR@', $dir.Replace("'", "''")).Replace('@PORT@', "$port").Replace('@MODEL@', $pick.Id).Replace('@LLAMA@', $llama.Replace("'", "''")).
         Replace('@NODE@', $nodeExe.Replace("'", "''")).Replace('@ROAMDATA@', $roamData.Replace("'", "''")).Replace('@ROAM@', $roamScript.Replace("'", "''"))
@@ -1260,6 +1321,9 @@ function Invoke-Deployment {
     New-DesktopShortcut 'Pi (terminal)' $start $work $icon '-Terminal'
     Ok 'Settings and desktop shortcuts written'
 
+    if ($only) {
+        Say; Say ('  ' + (Paint 'DONE' $Good -Bold) + (Paint '  Open "Pi" on your desktop to start.' $White)); return
+    }
     Section 5 'First light'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $start -ServerOnly | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'The AI server did not start.' }

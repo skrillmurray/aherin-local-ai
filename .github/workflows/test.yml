@@ -85,6 +85,31 @@ jobs:
           $out = powershell.exe -NoProfile -ExecutionPolicy Bypass -File Install-AherinLocalAI.ps1 -CheckOnly -Model qwen3.5-0.8b-q8 | Out-String
           $out
           foreach ($want in 'Your earlier install, with the model qwen3.5-0.8b-q8', 'the model is already here', 'Your local AI is running') { if (-not $out.Contains($want)) { throw "Missing: $want" } }
+      - name: The menu for an earlier install, plugins only
+        timeout-minutes: 3
+        shell: powershell
+        run: |
+          $before = (Get-Item "$env:RUNNER_TEMP\Local AI\Start-Pi.ps1").LastWriteTime
+          Remove-Item "$env:RUNNER_TEMP\Local AI\pi\extensions\todo.ts"
+          $out = '3', 'y' | powershell.exe -NoProfile -ExecutionPolicy Bypass -File Install-AherinLocalAI.ps1 -NoAnimation | Out-String
+          $out
+          foreach ($want in 'YOU ALREADY HAVE A MODEL', 'as it is', 'DONE') { if (-not $out.Contains($want)) { throw "Missing: $want" } }
+          foreach ($not in 'STOPPED', 'timing a short coding job') { if ($out.Contains($not)) { throw "Should not be there: $not" } }
+          if (-not (Test-Path "$env:RUNNER_TEMP\Local AI\pi\extensions\todo.ts")) { throw 'The plugin did not come back' }
+      - name: A second model beside the first, then back again
+        timeout-minutes: 8
+        shell: powershell
+        run: |
+          $dir = "$env:RUNNER_TEMP\Local AI"; $env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path
+          foreach ($m in 'qwen3.5-2b-q4', 'qwen3.5-0.8b-q8') {
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File Install-AherinLocalAI.ps1 -NoAnimation -Yes -Model $m
+            if ($LASTEXITCODE) { throw "The install of $m failed" }
+            $ids = (Get-Content "$dir\pi\models.json" -Raw | ConvertFrom-Json).providers.'this-pc'.models | ForEach-Object { $_.id }
+            if (@($ids).Count -ne 2 -or $ids[0] -ne $m) { throw "Wrong models: $ids" }
+          }
+          $env:LLAMA_API_KEY = Get-Content "$dir\api-key.txt"; $env:PI_CODING_AGENT_DIR = "$dir\pi"
+          $answer = '' | pi --model this-pc/qwen3.5-2b-q4 -p 'Reply with the word ready.' | Out-String
+          "The other model said: $answer"; if (-not $answer.Trim()) { throw 'No answer from the other model' }
       - name: Stop ends both servers
         shell: powershell
         run: |

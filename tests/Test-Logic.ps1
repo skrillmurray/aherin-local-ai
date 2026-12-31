@@ -118,6 +118,23 @@ foreach ($c in @('192.168.1.5:8080', 'http://192.168.1.5:8080'), @(' https://s.e
     Check "SearXNG address '$($c[0])'" (Get-SearxngAddress $c[0]) $c[1]
 }
 foreach ($c in @(-1073741515, $true), @(-1073741511, $true), @(-1073741819, $true), @(0, $false), @(1, $false)) { Check "Engine code $($c[0]) points to a missing runtime" (Test-RuntimeMissing $c[0]) $c[1] }
+# Several models side by side.
+$big = $Catalog | Where-Object { $_.Id -eq 'qwen4-35b-q4' }; $small = $Catalog | Where-Object { $_.Id -eq 'nanbeige-3b-q4' }
+$two = (Get-PiModels @($big, $small) 9931 @(65536, 24576) | ConvertFrom-Json).providers.'this-pc'.models
+Check 'Pi lists both models' (($two | ForEach-Object { "$($_.id) $($_.contextWindow)" }) -join ', ') 'qwen4-35b-q4 65536, nanbeige-3b-q4 24576'
+$ini = Get-Presets @($big, $small) '/x' 11.95
+Check 'The engine knows both, and starts with the first' "$([regex]::Matches($ini, '(?m)^\[').Count) $([regex]::Matches($ini, 'load-on-startup').Count) $([regex]::Matches($ini, 'version = 1').Count) $($ini.IndexOf('[qwen4') -lt $ini.IndexOf('load-on') -and $ini.IndexOf('load-on') -lt $ini.IndexOf('[nanbeige'))" '2 1 1 True'
+$n = Get-PiSettings '{"compaction":{"modelOverrides":{"other/x":{"reserveTokens":1},"this-pc/gone":{"reserveTokens":2}}}}' 65536 @{ 'nanbeige-3b-q4' = 24576; 'qwen4-35b-q4' = 65536 } | ConvertFrom-Json
+Check 'Each model has its own compaction' "$($n.compaction.reserveTokens) $($n.compaction.modelOverrides.'this-pc/nanbeige-3b-q4'.reserveTokens) $(@($n.compaction.modelOverrides.PSObject.Properties.Name | Sort-Object) -join ',')" '16384 6144 other/x,this-pc/nanbeige-3b-q4,this-pc/qwen4-35b-q4'
+$spot = Join-Path ([IO.Path]::GetTempPath()) "models-$PID"; $null = New-Item -ItemType Directory "$spot/models/nanbeige-3b-q4", "$spot/models/qwen3.5-0.8b-q8"
+foreach ($m in @($small) + @($Catalog | Where-Object { $_.Id -eq 'qwen3.5-0.8b-q8' })) { foreach ($f in $m.Files) {
+    $t = "$spot/models/$($m.Id)/$(Split-Path $f.Path -Leaf)"; $h = [IO.File]::Create($t); $h.SetLength($f.Size); $h.Close(); if ($m.Id -eq 'nanbeige-3b-q4') { Write-Text "$t.verified" $f.Sha } } }
+Check 'Finds finished models only' ((Get-InstalledModels $spot | ForEach-Object { $_.Id }) -join ',') 'nanbeige-3b-q4'
+Check 'None in an empty folder' @(Get-InstalledModels "$spot/none").Count 0
+Remove-Item $spot -Recurse
+$text = $Launcher.Replace('@LLAMA@', "C:\Jo O''Neil\llama-server.exe").Replace('@NODE@', '')
+Check 'Reads the start script back' "$(Get-LauncherValue $text 'llama') [$(Get-LauncherValue $text 'node')]" "C:\Jo O'Neil\llama-server.exe []"
+Check 'One model on the card at a time' ($Launcher -match '--models-max 1 ') $true
 Check 'No brand in the plugins' (($PiMemory + $RoamPluginCode) -match 'aherin') $false
 
 Check 'Node pin' ($Node.Sha -match '^[0-9a-f]{64}$') $true

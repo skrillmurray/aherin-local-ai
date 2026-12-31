@@ -112,6 +112,7 @@ Smaller models don't get it, because one search can fill a fifth of their contex
 | `-Yes` | Takes the recommendation without asking |
 | `-WebSearch` | Turns on web search through Exa without asking, on larger models |
 | `-SearxngUrl <address>` | The same through your own SearXNG server |
+| `-PluginsOnly` | With a finished install, only sets up plugins, web search and settings |
 | `-NoAnimation` | Skips the logo animation |
 | `-SimulateVramGB 8 -SimulateRamGB 16` | With `-CheckOnly`, shows what another PC would get |
 
@@ -121,7 +122,8 @@ Smaller models don't get it, because one search can fill a fifth of their contex
 - **Safety:** the server only listens on your own PC and needs a random key. The engine and models are pinned to exact versions and checked before use. Pi comes from its official installer, and Pi Roam from npm at a fixed version. Pi Roam also listens on your own PC only, and opens with a one-time link.
 - **Stop everything:** run `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\PiLocal\App\Start-Pi.ps1" -Stop` in PowerShell. Use your own folder if the plan showed another one.
 - **Another browser:** the same command with `-ShowLink` instead of `-Stop` prints a sign-in link to paste there.
-- **Another model:** run the installer again and choose it.
+- **Another model:** run the installer again. It sees your model and offers to keep it and update the rest, to add another one or switch, or to go straight to plugins and web search.
+- **Several models:** every model you downloaded shows up in Pi and Pi Roam. Pi starts with the one you chose last; type `/model` in the terminal, or use the model menu in the browser, to change. Only one is on the graphics card at a time, so the first answer after a change takes longer. To remove one, delete its folder in `%LOCALAPPDATA%\PiLocal\App\models` and run the installer again.
 - **Already installed:** the installer finds its earlier install, and tells you if Ollama, LM Studio or another AI app is running. If LM Studio or Hugging Face tools already downloaded the exact same model file, it uses that copy.
 - **Interrupted download:** run it again and it continues.
 
