@@ -71,10 +71,24 @@ jobs:
           if ($set.compaction.reserveTokens -ne 4096) { $set | ConvertTo-Json; throw 'Wrong Pi settings' }
           if (-not (Test-Path "$dir\pi\memory\MEMORY.md")) { throw 'The memory plugin did not run' }
           & tests\Test-Plugins.ps1 "$env:RUNNER_TEMP\big pi"
+      - name: Documents, web pages and pictures of them, from Git Bash
+        timeout-minutes: 5
+        shell: powershell
+        run: |
+          $dir = "$env:RUNNER_TEMP\Local AI"; $box = New-Item -ItemType Directory "$env:RUNNER_TEMP\my docs"; Set-Location $box
+          foreach ($p in "$dir\pi\skills\documents", "$env:USERPROFILE\.config\pi\skills\documents") { if (-not (Test-Path "$p\SKILL.md")) { throw "No skill in $p" } }
+          [IO.File]::WriteAllText("$box\plan.md", "# Garden plan`n`nTotal due: 117.50`n`n| Item | Price |`n|---|---:|`n| Soil | 45 |`n`n## Second`n- one`n- two`n")
+          [IO.File]::WriteAllText("$box\costs.json", '{"sheets":[{"name":"Costs","rows":[["Item","Price"],["Soil",45],["Sum","=SUM(B2:B2)"]]}]}')
+          $env:Path = "$dir\bin;$env:Path"
+          $ErrorActionPreference = 'Continue'
+          $out = & "$env:ProgramFiles\Git\bin\bash.exe" -c 'set -e; pi-docs help | head -3; pi-docs pdf plan.md "my plan.pdf"; pi-docs word plan.md plan.docx; pi-docs slides plan.md plan.pptx; pi-docs excel costs.json costs.xlsx; for f in "my plan.pdf" plan.docx plan.pptx; do pi-docs read "$f" | grep -c "Garden plan"; done; pi-docs read costs.xlsx; pi-docs merge two.pdf "my plan.pdf" "my plan.pdf"; pi-docs pages two.pdf 2 one.pdf; pi-docs look one.pdf page.png; pi-docs read https://example.com | head -1; echo ALL-FINE' 2>&1 | Out-String
+          $out; Copy-Item page.png (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\browser")
+          if ($out -notmatch 'ALL-FINE' -or $out -notmatch 'Soil \| 45') { throw 'The document tools failed' }
+          exit 0
       - name: Pi Roam answers in Edge
         shell: powershell
         run: |
-          $dir = "$env:RUNNER_TEMP\Local AI"; $test = New-Item -ItemType Directory "$env:RUNNER_TEMP\browser"
+          $dir = "$env:RUNNER_TEMP\Local AI"; $test = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\browser"
           Copy-Item tests\roam-chat.mjs $test; Set-Location $test
           cmd /c "npm install --no-audit --no-fund playwright-core@1 2>&1"
           $link = powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\Start-Pi.ps1" -ShowLink | Select-Object -Last 1

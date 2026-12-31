@@ -9,7 +9,7 @@ if ($errors.Count) { $errors; exit 1 }
 # Load the functions and tables only, not the part that runs.
 $OnWindows = $false; $Script:Fancy = $false; $Yes = $true; $InstallDir = ''
 foreach ($n in $ast.EndBlock.Statements) {
-    $isTable = $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$(Catalog|Engines|EngineBuild|Node|RoamVersion|SignedFrom|QwenEyes|MuseEyes|Launcher|PiPlugins|PiPackages|PiPackagesFrom|PiMemory|PiPluginCode|SearxngCode|RoamPluginCode|AIApps|Glyphs|Blue|Good|Esc)$'
+    $isTable = $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$(Catalog|Engines|EngineBuild|Node|RoamVersion|SignedFrom|OurSkills|MoreSkills|DocsPackage|DocsCode|DocsHint|QwenEyes|MuseEyes|Launcher|PiPlugins|PiPackages|PiPackagesFrom|PiMemory|PiPluginCode|SearxngCode|RoamPluginCode|AIApps|Glyphs|Blue|Good|Esc)$'
     if ($isTable -or $n -is [Management.Automation.Language.FunctionDefinitionAst]) { . ([scriptblock]::Create($n.Extent.Text)) }
 }
 . ([scriptblock]::Create(($ast.EndBlock.Statements | Where-Object { $_.Extent.Text -match '^\$(Blue|Good|Ice|White|Dim|Warn|Bad) = ' } | ForEach-Object { $_.Extent.Text }) -join "`n"))
@@ -155,6 +155,23 @@ $t = "$spot/models/qwen4-35b-q4/mmproj-BF16.gguf"; $h = [IO.File]::Create($t); $
 Check 'Remembered by the next run' ((Get-ImageModels $spot) -join ',') 'qwen4-35b-q4'
 Write-Text "$spot/models.ini" (Get-Presets @($small, $big) '/x' 11.95); Check 'Off stays off, though the file is there' @(Get-ImageModels $spot).Count 0
 Remove-Item $spot -Recurse
+# Skills
+Check 'Skills for a small model' ((Get-SkillNames 24576 $true) -join ',') 'documents,web-and-video'
+Check 'Skills for a big model' ((Get-SkillNames 65536 $true) -join ',') 'documents,web-and-video,frontend-design,grilling,teach,humanizer'
+Check 'Without the document tools' "$(@(Get-SkillNames 24576 $false).Count) $((Get-SkillNames 65536 $false) -join ',')" '0 frontend-design,grilling,teach,humanizer'
+foreach ($n in $OurSkills.Keys) { Check "The skill $n has its head" ($OurSkills[$n] -match "^---\r?\nname: $n\r?\ndescription: .{40,300}\r?\n---") $true }
+foreach ($n in $MoreSkills.Keys) { $k = $MoreSkills[$n]; Check "The skill $n is pinned, with its license" "$($k.Commit -match '^[0-9a-f]{40}$') $(@($k.Files.Values | Where-Object { $_[1] -notmatch '^[0-9a-f]{64}$' }).Count) $(@($k.Files.Keys | Where-Object { $_ -like 'LICENSE*' }).Count)" 'True 0 1' }
+$spot = Join-Path ([IO.Path]::GetTempPath()) "skills-$PID"; $null = New-Item -ItemType Directory "$spot/to/documents", "$spot/to/mine"; Write-Text "$spot/to/documents/SKILL.md" 'my own'
+$made = Install-Skills $spot @('documents', 'web-and-video'); Set-Skills "$spot/skills" "$spot/to" $made
+Check "The person's own skill of the same name stays" "$(Get-Content "$spot/to/documents/SKILL.md" -Raw) $(Test-Path "$spot/to/web-and-video/SKILL.md")" 'my own True'
+Set-Skills "$spot/skills" "$spot/to" @(); Check 'Ours go away again, theirs stay' ((Get-ChildItem "$spot/to" | ForEach-Object { $_.Name } | Sort-Object) -join ',') 'documents,mine'
+Write-DocsCommand $spot "C:\Jo O'Neil\node.exe"
+Check 'The command for Git Bash' ([IO.File]::ReadAllText("$spot/bin/pi-docs").StartsWith("#!/bin/sh`nexec 'C:/Jo O'\''Neil/node.exe' '")) $true
+Remove-Item $spot -Recurse
+$null = New-Item -ItemType Directory $spot; $f = "$spot/APPEND_SYSTEM.md"; Set-DocsHint $spot $true; $one = Test-Path $f; Set-DocsHint $spot $false; $two = Test-Path $f; Write-Text $f 'mine'; Set-DocsHint $spot $true
+Check 'The reminder comes and goes, the own one stays' "$one $two $([IO.File]::ReadAllText($f))" 'True False mine'; Remove-Item $spot -Recurse
+Check 'The start script finds it' $Launcher.Contains('$env:Path = "$dir\bin;$env:Path"') $true
+Check 'No brand in the skills' ((($OurSkills.Values -join '') + $DocsCode) -match 'aherin') $false
 # Smart App Control blocks files without a signature, so it gets Unsloth's signed build.
 $amd = @([pscustomobject]@{ Name = 'AMD Radeon RX 7900 XTX'; VramGB = 24; Driver = '32.0.1' }); $nv = @([pscustomobject]@{ Name = 'NVIDIA GeForce RTX 3070'; VramGB = 8; Driver = '621.47' })
 Check 'AMD' ((Get-EngineOrder $amd 24) -join ',') 'vulkan,signed-vulkan,cpu,signed-cpu'
@@ -176,6 +193,7 @@ if ($Network) {
     $u = 'https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf'
     $dir = Join-Path ([IO.Path]::GetTempPath()) 'aherin test'; if (Test-Path $dir) { Remove-Item $dir -Recurse }; $null = New-Item -ItemType Directory $dir
     $ref = Join-Path $dir 'ref'; & curl -sL -o $ref $u; $size = (Get-Item $ref).Length; $sha = (Get-FileHash $ref).Hash; $f = Join-Path $dir 'm.gguf'
+    $made = Install-Skills $dir @($MoreSkills.Keys); Check 'Skills by others download' ($made -join ',') 'frontend-design,grilling,teach,humanizer'
     Get-ModelFile $u $f $size $sha; Check 'Fresh download' (Get-FileHash $f).Hash $sha
     Remove-Item $f, "$f.verified"; [IO.File]::WriteAllBytes("$f.part", [IO.File]::ReadAllBytes($ref)[0..99999])
     Get-ModelFile $u $f $size $sha; Check 'Resumed download' (Get-FileHash $f).Hash $sha

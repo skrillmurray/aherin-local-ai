@@ -99,6 +99,23 @@ Models with a context of 65,536 tokens or more (Muse, and Qwen4 on cards with 12
 
 To switch plugins off, run `$env:PI_CODING_AGENT_DIR = "$env:LOCALAPPDATA\PiLocal\App\pi"; pi config` in PowerShell.
 
+## Skills
+
+Skills are instructions the model reads only when a task needs them. Just ask, for example "make a Word letter to my landlord" or "what does this PDF say about the deposit?".
+
+| Skill | What it adds |
+| --- | --- |
+| documents | Reads and makes PDF, Word, Excel and PowerPoint files, joins PDFs, and turns pages into pictures |
+| web-and-video | Reads a web page, takes a screenshot of one, and gets what is said in a YouTube video |
+| [frontend-design](https://github.com/anthropics/skills) | Better looking web pages |
+| [grilling](https://github.com/mattpocock/skills) | Asks you hard questions about a plan. Say "grill me" |
+| [teach](https://github.com/mattpocock/skills) | `/skill:teach <topic>` in the terminal: lessons over several sessions |
+| [humanizer](https://github.com/blader/humanizer) | Edits text that sounds like AI wrote it |
+
+The first two come with every model, the others with a context of 65,536 tokens or more. They work without Python or Microsoft Office, and use Microsoft Edge to make PDFs. They take about 140 MB.
+
+Good to know: formulas in new Excel files get their results when you open the file. The model can't edit a Word file in place. It writes a new one, which loses special formatting. Reading scans needs [images](#images) turned on.
+
 ## Web search
 
 With the same larger models, the installer offers web search, in both the browser and the terminal. It is off unless you choose one:
@@ -153,5 +170,7 @@ pwsh tests/Test-Logic.ps1 -Network
 Every change also gets a full install of the smallest model on Windows, without a graphics card, and a chat through Pi Roam in Edge.
 
 ## License
+
+The four skills by others keep their own licenses (Apache 2.0 and MIT), which are saved beside them.
 
 The code is under the [MIT license](LICENSE). The Aherin Systems name and logo are not included in it: please replace them if you publish your own version. llama.cpp, Pi and the models have their own licenses.
