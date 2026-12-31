@@ -1,0 +1,34 @@
+name: Test
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Choices and downloader
+        shell: pwsh
+        run: ./tests/Test-Logic.ps1 -Network
+      - name: Check only, in Windows PowerShell 5.1
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Install-AherinLocalAI.ps1 -CheckOnly
+      - name: Full install, in Windows PowerShell 5.1
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Install-AherinLocalAI.ps1 -Yes -Model qwen3.5-0.8b-q8 -InstallDir "%RUNNER_TEMP%\Local AI" -Verbose
+      - name: Pi answers through the local server
+        shell: powershell
+        run: |
+          $dir = "$env:RUNNER_TEMP\Local AI"
+          $env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))\Aherin Local AI.lnk")) { throw 'No desktop shortcut' }
+          & "$dir\Start-AherinLocalAI.ps1" -ServerOnly
+          $env:LLAMA_API_KEY = Get-Content "$dir\api-key.txt"
+          $env:PI_CODING_AGENT_DIR = "$dir\pi"
+          $answer = '' | pi --model aherin/qwen3.5-0.8b-q8 -p 'Reply with the word ready.' | Out-String
+          "Pi said: $answer"
+          if (-not $answer.Trim()) { throw 'Pi gave no answer' }
+      - name: Second run reuses what is there
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Install-AherinLocalAI.ps1 -Yes -Model qwen3.5-0.8b-q8 -InstallDir "%RUNNER_TEMP%\Local AI"

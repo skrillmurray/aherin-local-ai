@@ -1,0 +1,746 @@
+<#
+.SYNOPSIS
+  Aherin Systems - Local AI Deployment. Sets up llama.cpp, a model that suits this PC, and the Pi agent.
+.DESCRIPTION
+  Checks the graphics card, memory and disk, recommends a model, shows the plan and asks before it
+  changes anything. Doesn't ask for administrator rights itself. Works in Windows PowerShell 5.1 and
+  PowerShell 7. Running it again skips what is already there and resumes unfinished downloads.
+.EXAMPLE
+  .\Install-AherinLocalAI.ps1 -CheckOnly
+  Show what would be installed, and change nothing.
+#>
+[CmdletBinding()]
+param(
+    [switch]$CheckOnly,                 # Scan and show the plan only
+    [string]$Model,                     # Pick a model by id instead of the recommended one
+    [string]$InstallDir,                # Where models and settings go (choose a drive with space)
+    [switch]$Yes,                       # Accept the recommended model and plan without asking
+    [switch]$NoAnimation,
+    [double]$SimulateVramGB = -1,       # With -CheckOnly: pretend, to see what another PC would get
+    [double]$SimulateRamGB = -1
+)
+
+Set-StrictMode -Version 2.0
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$OnWindows = [Environment]::OSVersion.Platform -eq 'Win32NT'
+
+# ---------------------------------------------------------------------------------------------
+#  Models, smartest first. Each file is pinned to an exact version and checksum. Reviewed 2026-12-31.
+#  Vram, Ram: smallest card and system memory (GB, as Windows reports them) to run it with the card.
+#  NoCard: system memory that runs it without one. PickVram, PickRam: from here it is recommended,
+#  aiming for 40-60 tokens per second. Test: tasks solved in Terminal-Bench 4.1 by the full-size
+#  model (Artificial Analysis). Scores and measured speeds are quoted from hearthscale.com.
+# ---------------------------------------------------------------------------------------------
+$Catalog = @(
+    @{ Id = 'muse-1.5-q6'; Name = 'Muse Glimmer 1.5 30B, 6-bit'; Family = 'muse'; Test = '34.8%'
+       Vram = 31; Ram = 15; NoCard = 999; PickVram = 31; PickRam = 15
+       Note = 'Smartest and most precise. Whole model on the card, with a draft model for speed.'
+       Files = @(
+           @{ Repo = 'unsloth/Muse-Glimmer-1.5-30B-GGUF'; Commit = '3fd47b689ebdc2e160b537717cae869a85e1811a'; Size = 26245435936
+              Path = 'Muse-Glimmer-1.5-30B-UD-Q6_K_XL.gguf'
+              Sha = '0ebdc4f468f57a18a26afb9bb1d62cef9afb8d98d88c2dc669a6632412606bfc' },
+           @{ Repo = 'meta-models/Muse-Glimmer-1.5-30B-GGUF'; Commit = '916bf4e6737f6e99751310a7d4c569f21da516aa'; Size = 1883980192
+              Path = 'dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf'
+              Sha = 'f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2' }) }
+    @{ Id = 'muse-1.5-q4'; Name = 'Muse Glimmer 1.5 30B, 4-bit'; Family = 'muse'; Test = '34.8%'
+       Vram = 22.5; Ram = 15; NoCard = 999; PickVram = 22.5; PickRam = 15
+       Note = 'Trained to work at 4-bit. Whole model on the card, with a draft model for speed.'
+       Files = @(
+           @{ Repo = 'meta-models/Muse-Glimmer-1.5-30B-GGUF'; Commit = '916bf4e6737f6e99751310a7d4c569f21da516aa'; Size = 15686273440
+              Path = 'Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf'
+              Sha = 'ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91' },
+           @{ Repo = 'meta-models/Muse-Glimmer-1.5-30B-GGUF'; Commit = '916bf4e6737f6e99751310a7d4c569f21da516aa'; Size = 1883980192
+              Path = 'dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf'
+              Sha = 'f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2' }) }
+    @{ Id = 'qwen4-35b-q4'; Name = 'Qwen4 35B, 4-bit'; Family = 'qwen4'; Test = '21.2%'
+       Vram = 7.5; Ram = 30; NoCard = 999; PickVram = 15; PickRam = 30
+       Note = 'Measured elsewhere: 63-84 tokens/s on a 16 GB RTX 5060 Ti, 29 on an 8 GB RTX 4060.'
+       Files = @(
+           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 20516282464
+              Path = 'UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'
+              Sha = '9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832' },
+           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 11520258240
+              Path = 'UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf'
+              Sha = '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4' }) }
+    @{ Id = 'qwen4-35b-q3'; Name = 'Qwen4 35B, 3-bit'; Family = 'qwen4'; Test = '21.2%'
+       Vram = 7.5; Ram = 22; NoCard = 999; PickVram = 11; PickRam = 22
+       Note = 'Measured elsewhere: 35-43 tokens/s on a 12 GB RTX 3060.'
+       Files = @(
+           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 17301864544
+              Path = 'UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf'
+              Sha = '0a55bfdb706aef740d138c4d1c4c0ac19ca4d715eaf5c37523bb0a028edc20e4' },
+           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 11520258240
+              Path = 'UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf'
+              Sha = '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4' }) }
+    @{ Id = 'qwen4-35b-q2'; Name = 'Qwen4 35B, 2-bit'; Family = 'qwen4'; Test = '21.2%'
+       Vram = 15; Ram = 15; NoCard = 999; PickVram = 15; PickRam = 15
+       Note = 'Fits a 16 GB card nearly whole. Less precise than 3-bit and 4-bit.'
+       Files = @(
+           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 14020075616
+              Path = 'UD-IQ2_S/Qwen4-35B-A3B-UD-IQ2_S-00001-of-00002.gguf'
+              Sha = 'b3564a9210e118b22a3062d741ab28a8e1038f6a94ae9b8e0ae3217cb368f8c4' },
+           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 11520258240
+              Path = 'UD-IQ2_S/Qwen4-35B-A3B-UD-IQ2_S-00002-of-00002.gguf'
+              Sha = '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4' }) }
+    @{ Id = 'qwen4-35b-q2-small'; Name = 'Qwen4 35B, smallest 2-bit'; Family = 'qwen4'; Test = '21.2%'
+       Vram = 7.5; Ram = 15; NoCard = 30; PickVram = 7.5; PickRam = 15
+       Note = 'Measured elsewhere: 44 tokens/s on an 8 GB RTX 5060 laptop.'
+       Files = @(
+           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 12396617824
+              Path = 'UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf'
+              Sha = 'ec9685f94d5e0340e5a13c1064d6aaaf0b595fc7720ac4c2bc808fc5a5d5fa80' },
+           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 11520258240
+              Path = 'UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf'
+              Sha = '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4' }) }
+    @{ Id = 'nanbeige-3b-q6'; Name = 'Nanbeige4.3 3B, 6-bit'; Family = 'nanbeige'; Test = '9.6%'
+       Vram = 7.5; Ram = 7; NoCard = 15; PickVram = 11; PickRam = 7
+       Note = 'Small and precise, with a draft model for speed.'
+       Files = @(
+           @{ Repo = 'Nanbeige/Nanbeige4.3-3B-GGUF'; Commit = 'fe50591c889c2beeb957f0bc39a9bec23783846f'; Size = 3722832480
+              Path = 'Nanbeige4.3-3B-Q6_K.gguf'
+              Sha = '5d89fb9600b8ffa82a5291f13b5f1f7f6a3ff38d1c6158668621fbbff4bfca1c' },
+           @{ Repo = 'Nanbeige/Nanbeige4.3-3B-Dflash2-GGUF'; Commit = '45d094369a6b9a069431a3b2dd83dcb8bd4d32fc'; Size = 513918176
+              Path = 'Nanbeige4.3-3B-Dflash2-Q4_K_M.gguf'
+              Sha = 'f6973fb3f00262bf5af11c53a8883038ceecdef25dcd275970edb272fdd00b85' }) }
+    @{ Id = 'nanbeige-3b-q4'; Name = 'Nanbeige4.3 3B, 4-bit'; Family = 'nanbeige'; Test = '9.6%'
+       Vram = 5.7; Ram = 7; NoCard = 7; PickVram = 5.7; PickRam = 7
+       Note = 'Small and quick, with a draft model for speed. Good for 6 and 8 GB cards.'
+       Files = @(
+           @{ Repo = 'Nanbeige/Nanbeige4.3-3B-GGUF'; Commit = 'fe50591c889c2beeb957f0bc39a9bec23783846f'; Size = 2793675360
+              Path = 'Nanbeige4.3-3B-Q4_K_M.gguf'
+              Sha = '13e6af49c47760a4f05cb438ca6d0828ff351f937e9f3fd78ae87a54b23c67d8' },
+           @{ Repo = 'Nanbeige/Nanbeige4.3-3B-Dflash2-GGUF'; Commit = '45d094369a6b9a069431a3b2dd83dcb8bd4d32fc'; Size = 513918176
+              Path = 'Nanbeige4.3-3B-Dflash2-Q4_K_M.gguf'
+              Sha = 'f6973fb3f00262bf5af11c53a8883038ceecdef25dcd275970edb272fdd00b85' }) }
+    @{ Id = 'qwen3.5-9b-q4'; Name = 'Qwen3.5 9B, 4-bit'; Family = 'qwen35'; Test = '0.5%'
+       Vram = 7.5; Ram = 7; NoCard = 15; PickVram = 999; PickRam = 999
+       Note = 'An older all-rounder for chat and small edits.'
+       Files = @(
+           @{ Repo = 'unsloth/Qwen3.5-9B-GGUF'; Commit = '3885219b6810b007914f3a7950a8d1b469d598a5'; Size = 5680522464
+              Path = 'Qwen3.5-9B-Q4_K_M.gguf'
+              Sha = '03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8' }) }
+    @{ Id = 'qwen3.5-4b-q4'; Name = 'Qwen3.5 4B, 4-bit'; Family = 'qwen35'; Test = 'n/a'
+       Vram = 3.9; Ram = 7; NoCard = 7; PickVram = 3.9; PickRam = 7
+       Note = 'For 4 GB cards, or a patient person with no card.'
+       Files = @(
+           @{ Repo = 'unsloth/Qwen3.5-4B-GGUF'; Commit = 'e87f176479d0855a907a41277aca2f8ee7a09523'; Size = 2740937888
+              Path = 'Qwen3.5-4B-Q4_K_M.gguf'
+              Sha = '00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4' }) }
+    @{ Id = 'qwen3.5-2b-q4'; Name = 'Qwen3.5 2B, 4-bit'; Family = 'qwen35'; Test = 'n/a'
+       Vram = 1.9; Ram = 0; NoCard = 5; PickVram = 0; PickRam = 5
+       Note = 'Light. The usual pick for 8 GB PCs without a gaming card.'
+       Files = @(
+           @{ Repo = 'unsloth/Qwen3.5-2B-GGUF'; Commit = 'f6d5376be1edb4d416d56da11e5397a961aca8ae'; Size = 1280835840
+              Path = 'Qwen3.5-2B-Q4_K_M.gguf'
+              Sha = 'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223' }) }
+    @{ Id = 'qwen3.5-0.8b-q8'; Name = 'Qwen3.5 0.8B, 8-bit'; Family = 'qwen35'; Test = 'n/a'
+       Vram = 0; Ram = 0; NoCard = 0; PickVram = 0; PickRam = 0
+       Note = 'Tiny and quick. Runs on nearly anything, for simple questions only.'
+       Files = @(
+           @{ Repo = 'unsloth/Qwen3.5-0.8B-GGUF'; Commit = '6ab461498e2023f6e3c1baea90a8f0fe38ab64d0'; Size = 811843840
+              Path = 'Qwen3.5-0.8B-Q8_0.gguf'
+              Sha = '0ad885ffd4bb022fc4f0d33a3308fa108ef8613159d3b3a67e23abca056b7a6c' }) }
+)
+
+#  llama.cpp's own Windows packages (github.com/ggml-org/llama.cpp), also pinned.
+$EngineBuild = 'b13871'
+$Engines = @{
+    'cuda-13.5' = @(@{ File = 'llama-b13871-bin-win-cuda-13.5-x64.zip'; Size = 231363066; Sha = 'd5c824b04c16e42563e3e8f117de0692c6ebb8686cd1143929cbdadb4e872ada' },
+                    @{ File = 'cudart-llama-bin-win-cuda-13.5-x64.zip'; Size = 426314199; Sha = 'c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba' })
+    'cuda-12.4' = @(@{ File = 'llama-b13871-bin-win-cuda-12.4-x64.zip'; Size = 393865106; Sha = 'e0c4b47a79fc2574324b5aa163065fa85bd7f15e1d80448d09d8af9fd7853e58' },
+                    @{ File = 'cudart-llama-bin-win-cuda-12.4-x64.zip'; Size = 391443627; Sha = '8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6' })
+    'vulkan'    = @(@{ File = 'llama-b13871-bin-win-vulkan-x64.zip'; Size = 31271760; Sha = '536f39f0f3ed7f12f93efa3ede5408f575c71d53f5d53c6e18197ee3401dea54' })
+    'cpu'       = @(@{ File = 'llama-b13871-bin-win-cpu-x64.zip'; Size = 27843337; Sha = '2d3a7b41f83f9173dbb6c9e6bf34742edf20f82eab5c4012bbf5c8b13389fde5' })
+}
+
+# ------------------------------------------------------------------------------- the look -----
+$LogoBig = @'
+                        .::::::::.
+                       .%@@@@@@@@@-
+                      .%@@@@@@@@@@@:
+                     .#@@@@@@@@@@@@%:
+                     #@@@@@@@@@@@@@@%.
+                    *@@@@@@@%%@@@@@@@%.
+                   +@@@@@@@%..%@@@@@@@#.
+                  +@@@@@@@@:  :%@@@@@@@#
+                 =@%%%%@@@-    :@@@@@@@@*
+                =@%%%%%%@=      -@@@@@@@@*
+               -%%%%%%%@=        =@@@@@@@@*
+              -%%%%%%%@+          +@@@@@@@@+
+             -%%%%%%%%+            *@@@@@@@@+
+            :%%%%%%%%*         .:=+#@@@@@@@@@=
+           :%%%%%%%%*    .-=+#%@@@@@@@@@@@@@@@=
+          :#%%%%%%%#. =*#%@@@@@@@@@%%*%@@@@@@@@-
+        :=#%#%%%%%#. =#%%@@@@@%#*=:.  :@@@@@@@@@-
+      =*#%#####%%%: -##%%%#+=:.        -@@@@@@@@@:
+     =%#########%- :++=-.               =@@@@@@@@%:
+    =%##########=                        +@@@@@@@@%=.
+   -%*=+%*=*##%=                          *@@@@@+++++*=:
+  -#**+***+*#%+                            *@*:-     --**
+  =-+++++++=-*                              #*.:::::::.*#
+  .#+*%#+%%*..                              .%@#%#%#%#%@#
+ .*#**#**#*=                                 .%+#+#+#+#@*
+ :-::::::-+                                   .:::::::::.
+'@ -split "`r?`n"
+
+$LogoSmall = @'
+                =+++++-
+               +@@@@@@@-
+              =@@@@@@@@@-
+             =@@@@@%@@@@@:
+            -@@@@@= #@@@@@:
+           -@%%%@+   #@@@@@:
+          :%%%%@*    .%@@@@%.
+         :%%%%@*      .%@@@@%.
+        :%%%%@*      ..+@@@@@%.
+       :%%%%%#  :-=*#%@@@@@@@@%.
+      -#%%%%# -#@@@@@%*+-=@@@@@#
+    +#%###%#.:###*=:.     =@%@%@#
+   +%#####%: :.            +@%@@@#:
+  +#=#*+%%:                 *@%#==-==:
+ :++++++*=                   #+..  .-#
+ :#*%*%*.                     #%####%%
+ ==-=-+-                      .=----=-
+'@ -split "`r?`n"
+
+$Glyphs = @{
+    'A' = ' ### ', '#   #', '#####', '#   #', '#   #'
+    'H' = '#   #', '#   #', '#####', '#   #', '#   #'
+    'E' = '#####', '#    ', '#### ', '#    ', '#####'
+    'R' = '#### ', '#   #', '#### ', '#  # ', '#   #'
+    'I' = '###', ' # ', ' # ', ' # ', '###'
+    'N' = '#   #', '##  #', '# # #', '#  ##', '#   #'
+    'S' = ' ####', '#    ', ' ### ', '    #', '#### '
+    'Y' = '#   #', ' # # ', '  #  ', '  #  ', '  #  '
+    'T' = '#####', '  #  ', '  #  ', '  #  ', '  #  '
+    'M' = '#   #', '## ##', '# # #', '#   #', '#   #'
+}
+
+$Esc = [string][char]27
+$Script:Fancy = $false
+
+function Enable-Color {
+    if ([Console]::IsOutputRedirected -or $env:NO_COLOR) { return $false }
+    if (-not $OnWindows) { return $true }
+    # The classic console window needs to be told to understand colour codes.
+    try {
+        if (-not ('Aherin.Con' -as [type])) {
+            Add-Type -Namespace Aherin -Name Con -MemberDefinition @'
+[DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr GetStdHandle(int n);
+[DllImport("kernel32.dll", SetLastError=true)] public static extern bool GetConsoleMode(IntPtr h, out uint m);
+[DllImport("kernel32.dll", SetLastError=true)] public static extern bool SetConsoleMode(IntPtr h, uint m);
+'@
+        }
+        $h = [Aherin.Con]::GetStdHandle(-11); $mode = [uint32]0
+        if (-not [Aherin.Con]::GetConsoleMode($h, [ref]$mode)) { return $false }
+        return [Aherin.Con]::SetConsoleMode($h, ($mode -bor 4))
+    } catch { return $false }
+}
+
+function Paint([string]$Text, [int[]]$Rgb, [switch]$Bold) {
+    if (-not $Script:Fancy) { return $Text }
+    $b = ''; if ($Bold) { $b = '1;' }
+    return "$Esc[${b}38;2;$($Rgb[0]);$($Rgb[1]);$($Rgb[2])m$Text$Esc[0m"
+}
+$Blue = 60, 130, 255; $Ice = 195, 206, 221; $White = 245, 248, 255; $Dim = 97, 102, 111
+$Good = 80, 220, 160; $Warn = 255, 190, 80; $Bad = 255, 95, 95
+
+function Say([string]$Text = '') { [Console]::WriteLine($Text) }
+
+function Get-Wordmark([string]$Word) {
+    $block = [string][char]0x2588
+    for ($r = 0; $r -lt 5; $r++) {
+        (($Word.ToCharArray() | ForEach-Object { $Glyphs[[string]$_][$r] }) -join ' ').Replace('#', $block)
+    }
+}
+
+# One row, blue at the bottom to white at the top, with a bright band crossing it.
+function Get-ShineRow([string]$Row, [int]$Y, [int]$Rows, [double]$Band) {
+    $t = $Y / [Math]::Max(1, $Rows - 1)
+    $base = @(for ($i = 0; $i -lt 3; $i++) { $Ice[$i] + ($Blue[$i] - $Ice[$i]) * $t })
+    $sb = New-Object Text.StringBuilder
+    for ($x = 0; $x -lt $Row.Length; $x += 3) {
+        $piece = $Row.Substring($x, [Math]::Min(3, $Row.Length - $x))
+        if (-not $piece.Trim()) { [void]$sb.Append($piece); continue }
+        $glow = [Math]::Max(0, 1 - [Math]::Abs($x + $Y - $Band) / 9)
+        $c = @(for ($i = 0; $i -lt 3; $i++) { [int]($base[$i] + (255 - $base[$i]) * $glow) })
+        [void]$sb.Append("$Esc[38;2;$($c[0]);$($c[1]);$($c[2])m$piece")
+    }
+    return $sb.Append("$Esc[0m").ToString()
+}
+
+function Show-Banner {
+    $w = 120; $h = 30
+    try { $w = [Console]::WindowWidth; $h = [Console]::WindowHeight } catch { }
+    if ($w -lt 20) { $w = 80 }
+    $a = @(Get-Wordmark 'AHERIN'); $s = @(Get-Wordmark 'SYSTEMS')
+    $rows = @()
+    if ($h -ge 40 -and $w -ge 84) {
+        $rows = $LogoBig | ForEach-Object { '            ' + $_ }
+        $rows += ''
+        for ($i = 0; $i -lt 5; $i++) { $rows += ' ' + $a[$i] + '   ' + $s[$i] }
+    } elseif ($w -ge 88) {
+        for ($i = 0; $i -lt $LogoSmall.Count; $i++) {
+            $side = ''
+            if ($i -ge 3 -and $i -le 7) { $side = $a[$i - 3] }
+            if ($i -ge 9 -and $i -le 13) { $side = $s[$i - 9] }
+            $rows += $LogoSmall[$i].PadRight(44) + $side
+        }
+    } else { $rows = $LogoSmall + '' + '      A H E R I N   S Y S T E M S' }
+
+    Say
+    if (-not $Script:Fancy) { $rows | ForEach-Object { Say $_ } }
+    else {
+        $wide = ($rows | Measure-Object -Property Length -Maximum).Maximum + $rows.Count
+        if ($NoAnimation -or $h -le $rows.Count + 2) {
+            for ($y = 0; $y -lt $rows.Count; $y++) { Say (Get-ShineRow $rows[$y] $y $rows.Count -99) }
+        } else {
+            [Console]::Write("$Esc[?25l")
+            try {
+                for ($y = 0; $y -lt $rows.Count; $y++) { Say (Get-ShineRow $rows[$y] $y $rows.Count ($y * 2)); Start-Sleep -Milliseconds 18 }
+                for ($band = 0; $band -le $wide + 12; $band += 8) {
+                    $frame = @(for ($y = 0; $y -lt $rows.Count; $y++) { "$Esc[2K" + (Get-ShineRow $rows[$y] $y $rows.Count $band) })
+                    [Console]::Write("$Esc[$($rows.Count)A" + ($frame -join "`n") + "`n")
+                    Start-Sleep -Milliseconds 15
+                }
+            } finally { [Console]::Write("$Esc[?25h") }
+        }
+    }
+    Say
+    Say ('  ' + (Paint 'LOCAL AI DEPLOYMENT' $White -Bold) + (Paint '   your hardware, your model, your data' $Dim))
+}
+
+function Section([int]$N, [string]$Title) {
+    $line = ([string][char]0x2500) * [Math]::Max(4, 58 - $Title.Length)
+    Say
+    Say ('  ' + (Paint "[$N/5]" $Blue -Bold) + ' ' + (Paint $Title.ToUpper() $White -Bold) + ' ' + (Paint $line $Dim))
+}
+function Row([string]$Key, [string]$Value, [int[]]$Color = $Ice) { Say ('    ' + (Paint $Key.PadRight(16) $Dim) + (Paint $Value $Color)) }
+function Ok([string]$T) { Say ('    ' + (Paint ([string][char]0x25CF) $Good) + ' ' + (Paint $T $Ice)) }
+function Caution([string]$T) { Say ('    ' + (Paint '!' $Warn -Bold) + ' ' + (Paint $T $Warn)) }
+
+function Show-Bar([double]$Fraction, [string]$Text) {
+    $Fraction = [Math]::Max(0, [Math]::Min(1, $Fraction)); $n = 34; $full = [int][Math]::Floor($Fraction * $n)
+    if (-not $Script:Fancy) { return }
+    $sb = New-Object Text.StringBuilder
+    for ($i = 0; $i -lt $n; $i++) {
+        if ($i -lt $full) {
+            $t = $i / $n; $c = @(for ($k = 0; $k -lt 3; $k++) { [int]($Blue[$k] + ($White[$k] - $Blue[$k]) * $t) })
+            [void]$sb.Append((Paint ([string][char]0x2588) $c))
+        } else { [void]$sb.Append((Paint ([string][char]0x2591) $Dim)) }
+    }
+    [Console]::Write("`r$Esc[2K    $sb $(Paint ('{0,4:P0}' -f $Fraction) $White) $(Paint $Text $Dim)")
+}
+function Clear-Bar { if ($Script:Fancy) { [Console]::Write("`r$Esc[2K") } }
+
+# ------------------------------------------------------------------------------- the scan -----
+function Get-Gpus {
+    $found = @()
+    $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+    if ($smi) {
+        try {
+            foreach ($line in (& $smi.Source '--query-gpu=name,memory.total,driver_version' '--format=csv,noheader,nounits' 2>$null)) {
+                $p = $line -split '\s*,\s*'
+                if ($p.Count -ge 3 -and $p[1] -match '^\d+$') { $found += [pscustomobject]@{ Name = $p[0]; VramGB = [double]$p[1] / 1024; Driver = $p[2] } }
+            }
+        } catch { }
+    }
+    if ($OnWindows) {
+        # Windows' usual memory figure stops at 4 GB, so read the driver's own from the registry.
+        $present = @(Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name })
+        $class = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+        foreach ($key in @(Get-ChildItem $class -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })) {
+            $name = $key.GetValue('DriverDesc'); $size = $key.GetValue('HardwareInformation.qwMemorySize')
+            if (-not $name -or $present -notcontains $name -or -not $size) { continue }
+            if ($found.Count -and $name -match 'NVIDIA') { continue }
+            $found += [pscustomobject]@{ Name = $name; VramGB = [double]$size / 1GB; Driver = [string]$key.GetValue('DriverVersion') }
+        }
+    }
+    return @($found | Sort-Object VramGB -Descending)
+}
+
+function Get-System {
+    if ($OnWindows) {
+        $os = Get-CimInstance Win32_OperatingSystem; $cpu = @(Get-CimInstance Win32_Processor)[0]
+        $ram = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB
+        $name = "$($os.Caption) (build $($os.BuildNumber))"; $build = [int]$os.BuildNumber; $chip = $cpu.Name.Trim()
+    } else { $name = 'Not Windows (preview only)'; $build = 0; $chip = 'unknown'; $ram = 0 }
+    $gpus = @(Get-Gpus)
+    if ($SimulateVramGB -ge 0) { $gpus = @([pscustomobject]@{ Name = 'Simulated card'; VramGB = $SimulateVramGB; Driver = 'n/a' }) }
+    if ($SimulateRamGB -ge 0) { $ram = $SimulateRamGB }
+    $best = 0.0; if ($gpus.Count) { $best = $gpus[0].VramGB }
+    return [pscustomobject]@{ OS = $name; Build = $build; CPU = $chip; RamGB = [double]$ram; Gpus = $gpus; VramGB = [double]$best }
+}
+
+function Get-ModelSize($M) { $t = [long]0; foreach ($f in $M.Files) { $t += [long]$f.Size }; return $t }
+
+# Every model this PC can run, smartest first.
+function Test-OnCard($M, [double]$Vram, [double]$Ram) { return $Vram -ge $M.Vram -and $Ram -ge $M.Ram }
+function Get-Options([double]$Vram, [double]$Ram) {
+    return @($Catalog | Where-Object { (Test-OnCard $_ $Vram $Ram) -or $Ram -ge $_.NoCard })
+}
+# The smartest one expected to reach the speed goal here. The last model always fits.
+function Get-Recommended([double]$Vram, [double]$Ram) {
+    return $Catalog | Where-Object { $Vram -ge $_.PickVram -and $Ram -ge $_.PickRam } | Select-Object -First 1
+}
+
+# Engines to try, best first. CUDA 13 needs a GTX 16 / RTX 20 card or newer and driver 580.
+function Get-EngineOrder($Gpus, [double]$Vram) {
+    if ($Vram -lt 1.9) { return @('cpu') }
+    $g = $Gpus[0]; $driver = 0.0
+    if ($g.Name -notmatch 'NVIDIA|GeForce|Quadro|TITAN|RTX') { return @('vulkan', 'cpu') }
+    [void][double]::TryParse($g.Driver, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$driver)
+    $old = $g.Name -match 'GTX (7|8|9|10)\d\d|GT 10\d\d|TITAN X|Quadro [KMP]\d|MX[1-3]\d\d'
+    if (-not $old -and $driver -ge 580) { return @('cuda-13.5', 'vulkan', 'cpu') }
+    if ($g.Name -notmatch 'RTX 50\d\d' -and $driver -ge 528) { return @('cuda-12.4', 'vulkan', 'cpu') }
+    return @('vulkan', 'cpu')
+}
+
+function Get-FreeGB([string]$Path) {
+    try { return (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($Path))).AvailableFreeSpace / 1GB } catch { return 0 }
+}
+
+# The usual folder, or the fixed drive with the most room if the model doesn't fit there.
+function Get-TargetDir([double]$NeedGB) {
+    if ($InstallDir) { return [IO.Path]::GetFullPath($InstallDir) }
+    $usual = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AherinSystems\LocalAI'
+    if (-not $OnWindows -or (Get-FreeGB $usual) -ge $NeedGB) { return $usual }
+    $drive = [IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.DriveType -eq 'Fixed' } |
+        Sort-Object AvailableFreeSpace -Descending | Select-Object -First 1
+    return Join-Path $drive.RootDirectory.FullName 'AherinLocalAI'
+}
+
+# ---------------------------------------------------------------------------- the install -----
+function Update-SessionPath {
+    $env:Path = (@([Environment]::GetEnvironmentVariable('Path', 'Machine'), [Environment]::GetEnvironmentVariable('Path', 'User'), $env:Path) |
+        Where-Object { $_ }) -join ';'
+}
+
+# Runs an official installer in a PowerShell of its own, so it can't end this one.
+function Invoke-OfficialInstaller([string]$Url) {
+    Say ('    ' + (Paint "Running $Url" $Dim))
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; irm $Url | iex" | Out-Host
+    Update-SessionPath
+}
+
+function Get-OpenLength([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return [long]0 }
+    # Windows shows a stale size for a file that is being written; opening it gives the real one.
+    try { $s = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite'); try { return $s.Length } finally { $s.Dispose() } } catch { return [long]0 }
+}
+
+function Get-ModelFile([string]$Url, [string]$Target, [long]$Size, [string]$Sha) {
+    $leaf = Split-Path $Target -Leaf; $part = "$Target.part"; $mark = "$Target.verified"
+    if ((Test-Path -LiteralPath $mark) -and (Get-OpenLength $Target) -eq $Size) { Ok "$leaf is already here"; return }
+    if (Test-Path -LiteralPath $Target) { Move-Item -LiteralPath $Target $part -Force }
+    $curl = 'curl'; if ($OnWindows) { $curl = Join-Path $env:SystemRoot 'System32\curl.exe' }
+
+    for ($try = 1; (Get-OpenLength $part) -lt $Size; $try++) {
+        if ($try -gt 5) { throw "The download of $leaf kept failing. Run this again to continue where it stopped." }
+        $start = Get-OpenLength $part; $clock = [Diagnostics.Stopwatch]::StartNew()
+        $opts = @{}; if ($OnWindows) { $opts.WindowStyle = 'Hidden' }
+        $p = Start-Process -FilePath $curl -PassThru @opts -ArgumentList "--fail --silent --location --continue-at - --retry 5 --connect-timeout 30 --speed-limit 1000 --speed-time 60 --output `"$part`" `"$Url`""
+        $null = $p.Handle
+        try {
+            while (-not $p.HasExited) {
+                Start-Sleep -Milliseconds 400
+                $have = Get-OpenLength $part; $speed = ($have - $start) / [Math]::Max(0.5, $clock.Elapsed.TotalSeconds)
+                $left = '--:--'; if ($speed -gt 1000) { $left = '{0:hh\:mm\:ss}' -f [TimeSpan]::FromSeconds([Math]::Min(359999, ($Size - $have) / $speed)) }
+                Show-Bar ($have / $Size) ('{0:N1}/{1:N1} GB  {2:N0} MB/s  {3} left' -f ($have / 1e9), ($Size / 1e9), ($speed / 1e6), $left)
+            }
+        } finally { if (-not $p.HasExited) { $p.Kill() }; Clear-Bar }
+    }
+
+    Say ('    ' + (Paint "Checking $leaf (large files take a minute or two)" $Dim))
+    if ((Get-OpenLength $part) -ne $Size -or (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash -ne $Sha) {
+        Remove-Item -LiteralPath $part -Force
+        throw "$leaf did not match its checksum, so it was deleted. Run this again to download it fresh."
+    }
+    Move-Item -LiteralPath $part $Target -Force
+    Set-Content -LiteralPath $mark -Value $Sha -Encoding ASCII
+    Ok "$leaf downloaded and verified"
+}
+
+# Unpacks llama.cpp and checks that it starts and sees the card. Falls back if it doesn't.
+function Install-Engine([string]$Dir, [string[]]$Order) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    foreach ($name in $Order) {
+        $home1 = Join-Path $Dir "engine\$EngineBuild-$name"; $exe = Join-Path $home1 'llama-server.exe'; $done = Join-Path $home1 'ready'
+        if (-not (Test-Path -LiteralPath $done)) {
+            if (Test-Path -LiteralPath $home1) { Remove-Item -LiteralPath $home1 -Recurse -Force }
+            New-Item -ItemType Directory -Force -Path $home1 | Out-Null
+            foreach ($f in $Engines[$name]) {
+                $zip = Join-Path $Dir "engine\$($f.File)"
+                Get-ModelFile "https://github.com/ggml-org/llama.cpp/releases/download/$EngineBuild/$($f.File)" $zip $f.Size $f.Sha
+                [IO.Compression.ZipFile]::ExtractToDirectory($zip, $home1)
+                Remove-Item -LiteralPath $zip, "$zip.verified" -Force
+            }
+        }
+        $ErrorActionPreference = 'Continue'   # llama.cpp logs to the error stream
+        $seen = (& $exe --list-devices 2>&1 | Out-String); $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($code -ne 0) { Caution "The $name engine did not start (code $code)."; continue }
+        if ($name -ne 'cpu' -and $seen -notmatch '(CUDA|Vulkan)\d') { Caution "The $name engine does not see your graphics card."; continue }
+        Set-Content -LiteralPath $done -Value $EngineBuild -Encoding ASCII
+        Ok "llama.cpp $EngineBuild ($name) is ready"
+        return $exe
+    }
+    throw 'llama.cpp could not start. Install the Visual C++ runtime with "winget install Microsoft.VCRedist.2015+.x64", then run this again.'
+}
+
+function Test-Port([int]$Port) {
+    $c = New-Object Net.Sockets.TcpClient
+    try { return $c.ConnectAsync('127.0.0.1', $Port).Wait(400) -and $c.Connected } catch { return $false } finally { $c.Dispose() }
+}
+function Select-Port {
+    foreach ($port in 9931..9940) { if (-not (Test-Port $port)) { return $port } }
+    throw 'Ports 9931 to 9940 are all in use. Close other AI servers and run this again.'
+}
+
+function Get-ApiKey([string]$Dir) {
+    $path = Join-Path $Dir 'api-key.txt'
+    if (-not (Test-Path -LiteralPath $path)) {
+        $bytes = New-Object byte[] 24; $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+        Write-Text $path (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+    }
+    return [IO.File]::ReadAllText($path).Trim()
+}
+function Write-Text([string]$Path, [string]$Text) { [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false)) }
+
+function Get-ContextSize($M, [double]$Vram) {
+    switch ($M.Family) {
+        'muse' { if ($M.Id -eq 'muse-1.5-q4') { return 131072 }; return 65536 }
+        'qwen4' { if ($Vram -ge 11) { return 65536 }; return 32768 }
+        'nanbeige' { if ($Vram -ge 11) { return 49152 }; if ($Vram -ge 7.5) { return 24576 }; return 16384 }
+        default { if ($Vram -ge 5.7) { return 32768 }; return 16384 }
+    }
+}
+
+# Pi's description of the model. It lives in a settings folder of its own, so an existing Pi keeps its setup.
+function Get-PiModels($M, [int]$Port, [int]$Context) {
+    $entry = @{ id = $M.Id; name = "$($M.Name) (this PC)"; input = @('text'); contextWindow = $Context; maxTokens = [int]($Context / 2)
+                cost = @{ input = 0; output = 0; cacheRead = 0; cacheWrite = 0 }
+                compat = @{ supportsStore = $false; supportsDeveloperRole = $false; supportsReasoningEffort = $false; maxTokensField = 'max_tokens' } }
+    if ($M.Family -ne 'muse') { $entry.reasoning = $true; $entry.compat.thinkingFormat = 'qwen-chat-template' }
+    return @{ providers = @{ aherin = @{ baseUrl = "http://127.0.0.1:$Port/v1"; api = 'openai-completions'; apiKey = '$LLAMA_API_KEY'; models = @($entry) } } } | ConvertTo-Json -Depth 8
+}
+
+# Settings per model family and card, following the makers' own advice.
+function Get-Preset($M, [string]$Folder, [double]$Vram) {
+    $context = Get-ContextSize $M $Vram
+    $file = @($M.Files | ForEach-Object { (Join-Path $Folder (Split-Path $_.Path -Leaf)).Replace('\', '/') })
+    $set = @("model = $($file[0])")
+    switch ($M.Family) {
+        'muse' {
+            $set += "ctx-size = $context", "model-draft = $($file[1])", 'spec-type = draft-dflash', 'spec-draft-n-max = 15',
+                    'ubatch-size = 1024', 'temp = 1.0', 'top-p = 0.95', 'top-k = 64', 'chat-template-kwargs = {"reasoning_effort":"high"}'
+        }
+        'qwen4' {
+            # The model carries its own draft head, and a big lookup table that can stay on the disk.
+            $set += "ctx-size = $context", 'spec-type = draft-mtp', 'lazy-mode = on', 'override-tensor = per_layer_token_embd=CPU',
+                    'temp = 1.0', 'top-p = 0.95', 'top-k = 20', 'min-p = 0.0'
+            if ($Vram -ge 22.5) { $set += 'spec-draft-n-max = 2', 'ubatch-size = 1024' }
+            else {
+                $set += 'spec-draft-n-max = 1'
+                # Keeps the busiest parts on the card and the rest in system memory.
+                if ($Vram -ge 1.9) { $set += 'moe-cache-fit = true' }
+            }
+        }
+        'nanbeige' {
+            $set += "ctx-size = $context", "model-draft = $($file[1])", 'spec-type = draft-dflash2', 'spec-draft-n-max = 7',
+                    'cache-type-k = q8_0', 'cache-type-v = q8_0', 'cache-type-k-draft = q8_0', 'cache-type-v-draft = q8_0',
+                    'temp = 1.0', 'top-p = 0.95', 'top-k = 20', 'chat-template-kwargs = {"preserve_thinking":true}'
+        }
+        default {
+            $set += "ctx-size = $context", 'cache-type-k = q8_0', 'cache-type-v = q8_0', 'temp = 0.6', 'top-p = 0.95', 'top-k = 20'
+        }
+    }
+    return @"
+; Written by Aherin Systems Local AI Deployment.
+version = 1
+
+[$($M.Id)]
+load-on-startup = true
+parallel = 1
+jinja = true
+flash-attn = on
+; Free the graphics card after 10 idle minutes, so games get it back.
+sleep-idle-seconds = 600
+$($set -join "`n")
+
+"@
+}
+
+# Starts the server if needed, then Pi. The desktop shortcut runs this.
+$Launcher = @'
+# Aherin Systems - starts the local AI server and opens Pi.
+param([switch]$ServerOnly)
+$dir = '@DIR@'; $port = @PORT@; $model = '@MODEL@'; $llama = '@LLAMA@'
+$ErrorActionPreference = 'Stop'
+# Without a key, any web page open on this PC could use the server.
+$env:LLAMA_API_KEY = [IO.File]::ReadAllText("$dir\api-key.txt").Trim()
+function Test-Up { try { return @((Invoke-RestMethod "http://127.0.0.1:$port/v1/models" -TimeoutSec 3 -Headers @{ Authorization = "Bearer $env:LLAMA_API_KEY" }).data | ForEach-Object { $_.id }) -contains $model } catch { return $false } }
+if (-not (Test-Up)) {
+    Write-Host 'Aherin Systems: starting the local AI server...' -ForegroundColor Cyan
+    Start-Process -FilePath $llama -WindowStyle Minimized -WorkingDirectory $dir -ArgumentList "--host 127.0.0.1 --port $port --models-preset `"$dir\models.ini`""
+    for ($i = 0; $i -lt 60 -and -not (Test-Up); $i++) { Start-Sleep 1 }
+    if (-not (Test-Up)) { Write-Host 'The server did not start. Look at its window in the taskbar for the reason.' -ForegroundColor Yellow; if (-not $ServerOnly) { Read-Host 'Press Enter to close' }; exit 1 }
+}
+if ($ServerOnly) { exit 0 }
+$env:PI_CODING_AGENT_DIR = "$dir\pi"
+Write-Host 'Pi can run commands and change files in this folder without asking first.' -ForegroundColor DarkGray
+pi --model "aherin/$model"
+'@
+
+function New-DesktopShortcut([string]$Script, [string]$WorkDir) {
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Aherin Local AI.lnk'))
+    $args5 = "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$Script`""
+    $wt = Get-Command wt.exe -ErrorAction SilentlyContinue
+    if ($wt) { $link.TargetPath = $wt.Source; $link.Arguments = "-d `"$WorkDir`" powershell.exe $args5" }
+    else { $link.TargetPath = 'powershell.exe'; $link.Arguments = $args5 }
+    $link.WorkingDirectory = $WorkDir; $link.Description = 'Aherin Systems Local AI'
+    $link.Save()
+}
+
+function Read-Choice([string]$Prompt, [string]$Default) {
+    if ($Yes) { return $Default }
+    [Console]::Write('    ' + (Paint $Prompt $White) + ' ')
+    $a = [Console]::ReadLine()
+    if ([string]::IsNullOrWhiteSpace($a)) { return $Default }
+    return $a.Trim()
+}
+
+function Invoke-Deployment {
+    Show-Banner
+
+    Section 1 'System scan'
+    $sys = Get-System
+    Row 'Windows' $sys.OS
+    Row 'Processor' $sys.CPU
+    Row 'Memory' ('{0:N0} GB' -f $sys.RamGB)
+    if ($sys.Gpus.Count) { foreach ($g in $sys.Gpus) { Row 'Graphics' ('{0}, {1:N0} GB, driver {2}' -f $g.Name, $g.VramGB, $g.Driver) $White } }
+    else { Row 'Graphics' 'No graphics card with its own memory found' $Warn }
+    if (-not $OnWindows -and -not $CheckOnly) { throw 'This installs on Windows only. Use -CheckOnly to preview it here.' }
+    if ($OnWindows -and $sys.Build -lt 17763) { throw 'This needs Windows 10 version 1809 or newer.' }
+
+    Section 2 'Model match'
+    $options = @(Get-Options $sys.VramGB $sys.RamGB)
+    $pick = Get-Recommended $sys.VramGB $sys.RamGB
+    if ($Model) {
+        $pick = $Catalog | Where-Object { $_.Id -eq $Model } | Select-Object -First 1
+        if (-not $pick) { throw "Unknown model '$Model'. Choose one of: $(($Catalog | ForEach-Object { $_.Id }) -join ', ')" }
+        if (@($options | ForEach-Object { $_.Id }) -notcontains $Model) { Caution 'This model is larger than this PC suits. It may be very slow or fail to load.' }
+    }
+    $i = 0
+    foreach ($m in $options) {
+        $i++; $tag = ''; $color = $Ice
+        if ($m.Id -eq $pick.Id) { $color = $White; $tag = Paint '  << SELECTED' $Good -Bold }
+        Say ('    ' + (Paint "$i" $Blue -Bold) + '  ' + (Paint $m.Name.PadRight(30) $color) + (Paint ('{0,5:N1} GB download   coding test {1,5}' -f ((Get-ModelSize $m) / 1e9), $m.Test) $Dim) + $tag)
+        $note = $m.Note; if (-not (Test-OnCard $m $sys.VramGB $sys.RamGB)) { $note += ' Runs on the processor here, so slowly.' }
+        Say ('       ' + (Paint $note $Dim))
+    }
+    Say ('    ' + (Paint 'Coding test: share of hard terminal tasks solved. Full-size models were tested, so expect a bit less.' $Dim))
+    if ($sys.VramGB -lt 3.9) { Caution 'Without a gaming graphics card, expect less than the 40-60 tokens per second goal.' }
+    if (-not $CheckOnly -and -not $Model -and $options.Count -gt 1) {
+        $a = Read-Choice 'Press Enter for the selected model, or type a number:' ''
+        if ($a) {
+            $n = 0
+            if (-not [int]::TryParse($a, [ref]$n) -or $n -lt 1 -or $n -gt $options.Count) { throw "'$a' is not in the list. Nothing was changed." }
+            $pick = $options[$n - 1]
+        }
+    }
+
+    $sizeGB = (Get-ModelSize $pick) / 1GB
+    $dir = Get-TargetDir ($sizeGB + 12)
+    $modelDir = Join-Path (Join-Path $dir 'models') $pick.Id
+    $have = 0.0
+    foreach ($f in $pick.Files) {
+        $t = Join-Path $modelDir (Split-Path $f.Path -Leaf); $have += [Math]::Max((Get-OpenLength $t), (Get-OpenLength "$t.part")) / 1GB
+    }
+    $free = Get-FreeGB $dir
+    $work = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AherinAI'
+    $engine = @(Get-EngineOrder $sys.Gpus $sys.VramGB)
+    $hasPi = [bool](Get-Command pi -ErrorAction SilentlyContinue)
+
+    Section 3 'Deployment plan'
+    Row 'Model' ('{0}, {1:N1} GB' -f $pick.Name, ($sizeGB * 1GB / 1e9)) $White
+    Row 'Saved in' ('{0} ({1:N0} GB free)' -f $dir, $free)
+    Row 'AI engine' "llama.cpp $EngineBuild, $($engine[0]) package, in the same folder"
+    if ($engine[0] -eq 'vulkan' -and $sys.Gpus[0].Name -match 'NVIDIA') { Caution 'Your NVIDIA driver is old. Update it and run this again for more speed.' }
+    if ($hasPi) { Row 'Agent' 'Pi is already installed' } else { Row 'Agent' 'Install Pi with the official pi.dev script (it may offer Node.js and Git)' }
+    Row 'Shortcut' '"Aherin Local AI" on the desktop'
+    Row 'Work folder' $work
+    Row 'Network' 'This PC only, protected by a random key.'
+    if ($OnWindows -and $free -lt ($sizeGB - $have + 7)) {
+        throw ('Not enough disk space: this needs about {0:N0} GB free. Pick a smaller model, or another drive with -InstallDir D:\LocalAI.' -f ($sizeGB - $have + 7))
+    }
+    if ($CheckOnly) { Say; Ok 'Check finished. Nothing was changed.'; return }
+    if ((Read-Choice 'Deploy now? [Y/n]' 'y') -notmatch '^(y|yes)$') { Say; Ok 'Cancelled. Nothing was changed.'; return }
+
+    Section 4 'Installing'
+    New-Item -ItemType Directory -Force -Path $modelDir, $work | Out-Null
+    # Stop the server from an earlier run of this script, so its files and settings can change.
+    Get-Process llama-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Join-Path $dir 'engine')) } | Stop-Process -Force
+    $llama = Install-Engine $dir $engine
+    if (-not $hasPi) {
+        Invoke-OfficialInstaller 'https://pi.dev/install.ps1'
+        if (-not (Get-Command pi -ErrorAction SilentlyContinue)) { throw 'Pi was not installed. Its messages above say why. Run this again afterwards.' }
+    }
+    Ok 'Pi is ready'
+    foreach ($f in $pick.Files) {
+        Get-ModelFile "https://huggingface.co/$($f.Repo)/resolve/$($f.Commit)/$($f.Path)" (Join-Path $modelDir (Split-Path $f.Path -Leaf)) $f.Size $f.Sha
+    }
+
+    $port = Select-Port
+    Write-Text (Join-Path $dir 'models.ini') (Get-Preset $pick $modelDir $sys.VramGB)
+    New-Item -ItemType Directory -Force -Path (Join-Path $dir 'pi') | Out-Null
+    Write-Text (Join-Path $dir 'pi\models.json') (Get-PiModels $pick $port (Get-ContextSize $pick $sys.VramGB))
+    $start = Join-Path $dir 'Start-AherinLocalAI.ps1'
+    $text = $Launcher.Replace('@DIR@', $dir.Replace("'", "''")).Replace('@PORT@', "$port").Replace('@MODEL@', $pick.Id).Replace('@LLAMA@', $llama.Replace("'", "''"))
+    # With its marker: Windows PowerShell misreads names like "Jose" with an accent without it.
+    [IO.File]::WriteAllText($start, $text, (New-Object Text.UTF8Encoding $true))
+    $key = Get-ApiKey $dir
+    New-DesktopShortcut $start $work
+    Ok 'Settings and desktop shortcut written'
+
+    Section 5 'First light'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $start -ServerOnly | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'The AI server did not start.' }
+    Say ('    ' + (Paint 'Loading the model and timing a short coding job. The first time can take a few minutes.' $Dim))
+    $body = @{ model = $pick.Id; max_tokens = 400; messages = @(@{ role = 'user'; content = 'Write a Python function that checks whether a word is a palindrome, with three tests.' }) } | ConvertTo-Json -Depth 5
+    $reply = Invoke-RestMethod "http://127.0.0.1:$port/v1/chat/completions" -Method Post -ContentType 'application/json' -Headers @{ Authorization = "Bearer $key" } -Body $body -TimeoutSec 900
+    if ($reply.PSObject.Properties['timings']) {
+        $tps = [double]$reply.timings.predicted_per_second
+        if ($tps -ge 40) { Row 'Speed' ('{0:N0} tokens per second. Goal reached (40 or more).' -f $tps) $Good }
+        else {
+            Row 'Speed' ('{0:N0} tokens per second. The goal is 40 or more.' -f $tps) $Warn
+            Caution 'Close games and browsers and try again, or run this again and choose a model further down the list.'
+        }
+    }
+    Ok 'The model answered'
+
+    Say
+    Say ('  ' + (Paint 'ONLINE' $Good -Bold) + (Paint '  Open "Aherin Local AI" on your desktop to start.' $White))
+    Say ('  ' + (Paint 'Try: "Make a web page with a bouncing DVD logo and open it."' $Ice))
+    Say ('  ' + (Paint "Pi can run commands and change files without asking. Keep it in $work." $Warn))
+    Say ('  ' + (Paint 'To free the graphics card right away, close the llama-server window in the taskbar.' $Dim))
+}
+
+$Script:Fancy = Enable-Color
+$oldEncoding = $null
+try { $oldEncoding = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+$code = 0
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    Invoke-Deployment
+} catch {
+    Say; Say ('  ' + (Paint 'STOPPED' $Bad -Bold) + '  ' + (Paint $_.Exception.Message $White)); $code = 1
+    Write-Verbose $_.ScriptStackTrace
+} finally {
+    if ($oldEncoding) { try { [Console]::OutputEncoding = $oldEncoding } catch { } }
+}
+Say
+exit $code

@@ -1,0 +1,54 @@
+# Tests the choices the installer makes, without installing anything. Runs on any system with PowerShell 7:
+#   pwsh tests/Test-Logic.ps1            (add -Network to test the downloader too)
+param([switch]$Network, [string]$WritePresets)
+Set-StrictMode -Version 2.0; $ErrorActionPreference = 'Stop'
+$script = Join-Path $PSScriptRoot '../Install-AherinLocalAI.ps1'
+$tokens = $null; $errors = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { $errors; exit 1 }
+# Load the functions and tables only, not the part that runs.
+$OnWindows = $false; $Script:Fancy = $false; $Yes = $true; $InstallDir = ''
+foreach ($n in $ast.EndBlock.Statements) {
+    $isTable = $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$(Catalog|Engines|EngineBuild|Glyphs|Blue|Good|Esc)$'
+    if ($isTable -or $n -is [Management.Automation.Language.FunctionDefinitionAst]) { . ([scriptblock]::Create($n.Extent.Text)) }
+}
+. ([scriptblock]::Create(($ast.EndBlock.Statements | Where-Object { $_.Extent.Text -match '^\$(Blue|Good|Ice|White|Dim|Warn|Bad) = ' } | ForEach-Object { $_.Extent.Text }) -join "`n"))
+$Script:failed = 0
+function Check($What, $Got, $Want) { if ("$Got" -eq "$Want") { "ok    $What -> $Got" } else { $Script:failed++; "FAIL  $What -> $Got, expected $Want" } }
+
+# Real PCs report a little less than the box says.
+$cases = @(
+    @(32, 64, 'muse-1.5-q6'), @(24, 32, 'muse-1.5-q4'), @(16, 32, 'qwen4-35b-q4'), @(16, 24, 'qwen4-35b-q3'), @(16, 16, 'qwen4-35b-q2'),
+    @(12, 32, 'qwen4-35b-q3'), @(12, 16, 'qwen4-35b-q2-small'), @(12, 8, 'nanbeige-3b-q6'), @(8, 32, 'qwen4-35b-q2-small'), @(8, 16, 'qwen4-35b-q2-small'),
+    @(8, 8, 'nanbeige-3b-q4'), @(6, 16, 'nanbeige-3b-q4'), @(4, 8, 'qwen3.5-4b-q4'), @(0, 32, 'qwen3.5-2b-q4'), @(0, 8, 'qwen3.5-2b-q4'), @(0, 4, 'qwen3.5-0.8b-q8'))
+foreach ($c in $cases) {
+    $v = [Math]::Max(0, $c[0] - 0.05); $r = $c[1] - 0.4
+    $options = @(Get-Options $v $r | ForEach-Object { $_.Id }); $pick = (Get-Recommended $v $r).Id
+    Check ('{0} GB card, {1} GB memory ({2} options)' -f $c[0], $c[1], $options.Count) $pick $c[2]
+    if ($options -notcontains $pick) { $Script:failed++; "FAIL  the pick is not in the list: $($options -join ', ')" }
+}
+$cards = @(
+    @('NVIDIA GeForce RTX 5080', '591.44', 'cuda-13.5'), @('NVIDIA GeForce RTX 5080', '572.16', 'vulkan'), @('NVIDIA GeForce RTX 3060', '560.94', 'cuda-12.4'),
+    @('NVIDIA GeForce GTX 1080 Ti', '581.10', 'cuda-12.4'), @('NVIDIA GeForce GTX 1660', '581.10', 'cuda-13.5'), @('NVIDIA GeForce RTX 3060', '512.15', 'vulkan'),
+    @('AMD Radeon RX 7800 XT', '32.0.21', 'vulkan'), @('Intel(R) Arc(TM) A770 Graphics', '32.0.101', 'vulkan'))
+foreach ($c in $cards) { Check "$($c[0]), driver $($c[1])" @(Get-EngineOrder @([pscustomobject]@{ Name = $c[0]; Driver = $c[1] }) 12)[0] $c[2] }
+Check 'No card' @(Get-EngineOrder @() 0)[0] 'cpu'
+foreach ($m in $Catalog) { foreach ($f in $m.Files) { if ($f.Sha -notmatch '^[0-9a-f]{64}$' -or $f.Commit -notmatch '^[0-9a-f]{40}$') { $Script:failed++; "FAIL  bad pin in $($m.Id)" } } }
+
+if ($WritePresets) {
+    foreach ($m in $Catalog) { foreach ($v in 0, 4, 6, 8, 12, 16, 24, 32) { Write-Text (Join-Path $WritePresets "$($m.Id)_$v.ini") (Get-Preset $m "/models/$($m.Id)" $v) }
+        Write-Text (Join-Path $WritePresets "$($m.Id).models.json") (Get-PiModels $m 21095 (Get-ContextSize $m 0)) }
+}
+if ($Network) {
+    $u = 'https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf'
+    $dir = Join-Path ([IO.Path]::GetTempPath()) 'aherin test'; if (Test-Path $dir) { Remove-Item $dir -Recurse }; $null = New-Item -ItemType Directory $dir
+    $ref = Join-Path $dir 'ref'; & curl -sL -o $ref $u; $size = (Get-Item $ref).Length; $sha = (Get-FileHash $ref).Hash; $f = Join-Path $dir 'm.gguf'
+    Get-ModelFile $u $f $size $sha; Check 'Fresh download' (Get-FileHash $f).Hash $sha
+    Remove-Item $f, "$f.verified"; [IO.File]::WriteAllBytes("$f.part", [IO.File]::ReadAllBytes($ref)[0..99999])
+    Get-ModelFile $u $f $size $sha; Check 'Resumed download' (Get-FileHash $f).Hash $sha
+    Remove-Item "$f.verified"; $b = [IO.File]::ReadAllBytes($f); $b[5] = $b[5] -bxor 1; [IO.File]::WriteAllBytes($f, $b)
+    $caught = $false; try { Get-ModelFile $u $f $size $sha } catch { $caught = $true }
+    Check 'Damaged file refused' $caught $true; Check 'Damaged file deleted' ((Test-Path $f) -or (Test-Path "$f.part")) $false
+    Remove-Item $dir -Recurse
+}
+''; if ($Script:failed) { "$($Script:failed) failed"; exit 1 }; 'All passed'
