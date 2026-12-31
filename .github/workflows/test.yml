@@ -57,6 +57,12 @@ jobs:
         timeout-minutes: 8
         shell: cmd
         run: powershell -NoProfile -ExecutionPolicy Bypass -File Install-AherinLocalAI.ps1 -Yes -Model qwen3.5-0.8b-q8 -InstallDir "%RUNNER_TEMP%\Local AI"
+      - name: Check only finds the install by itself
+        shell: powershell
+        run: |
+          $out = powershell.exe -NoProfile -ExecutionPolicy Bypass -File Install-AherinLocalAI.ps1 -CheckOnly -Model qwen3.5-0.8b-q8 | Out-String
+          $out
+          foreach ($want in 'Your earlier install, with the model qwen3.5-0.8b-q8', 'the model is already here', 'Your local AI is running') { if (-not $out.Contains($want)) { throw "Missing: $want" } }
       - name: Stop ends both servers
         shell: powershell
         run: |

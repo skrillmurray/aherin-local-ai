@@ -9,7 +9,7 @@ if ($errors.Count) { $errors; exit 1 }
 # Load the functions and tables only, not the part that runs.
 $OnWindows = $false; $Script:Fancy = $false; $Yes = $true; $InstallDir = ''
 foreach ($n in $ast.EndBlock.Statements) {
-    $isTable = $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$(Catalog|Engines|EngineBuild|Node|RoamVersion|Launcher|Glyphs|Blue|Good|Esc)$'
+    $isTable = $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$(Catalog|Engines|EngineBuild|Node|RoamVersion|Launcher|AIApps|Glyphs|Blue|Good|Esc)$'
     if ($isTable -or $n -is [Management.Automation.Language.FunctionDefinitionAst]) { . ([scriptblock]::Create($n.Extent.Text)) }
 }
 . ([scriptblock]::Create(($ast.EndBlock.Statements | Where-Object { $_.Extent.Text -match '^\$(Blue|Good|Ice|White|Dim|Warn|Bad) = ' } | ForEach-Object { $_.Extent.Text }) -join "`n"))
@@ -57,6 +57,22 @@ foreach ($w in 40, 60, 80, 81, 120, 200) {
     Check "Bar fits a window $w wide" (($bar.Full.Length + $bar.Rest.Length + $bar.Tail.Length + 4) -lt $w) $true
 }
 $bar = Get-BarText 0.5 'x' 120; Check 'Half a bar' "$($bar.Full.Length) $($bar.Rest.Length)" '17 17'
+# What is already on the PC.
+$box = Join-Path ([IO.Path]::GetTempPath()) "already-$PID"; $lm = Join-Path $box 'lmstudio/maker/model'; $null = New-Item -ItemType Directory -Force $lm, "$box/ours"
+[IO.File]::WriteAllText("$lm/a.gguf", 'same bytes'); $sha = (Get-FileHash "$lm/a.gguf").Hash
+Check 'Finds a model another app downloaded' (Find-LocalCopy 'a.gguf' 10 @("$box/none", "$box/lmstudio")) (Get-Item "$lm/a.gguf").FullName
+Check 'Ignores one of another size' (Find-LocalCopy 'a.gguf' 11 @("$box/lmstudio")) ''
+Check 'Reuses it' (Use-LocalCopy "$lm/a.gguf" "$box/ours/a.gguf" $sha) $true
+Check 'Same content, marked as verified' "$([IO.File]::ReadAllText("$box/ours/a.gguf")) $(Test-Path "$box/ours/a.gguf.verified")" 'same bytes True'
+Check 'Refuses different content' "$(Use-LocalCopy "$lm/a.gguf" "$box/ours/b.gguf" ('0' * 64)) $(Test-Path "$box/ours/b.gguf")" 'False False'
+Remove-Item "$box/ours/a.gguf"; Check 'The other app keeps its file' (Test-Path "$lm/a.gguf") $true
+Check 'No earlier install' (Get-InstalledModel "$box/ours") ''
+Write-Text "$box/ours/models.ini" "version = 1`n`n[nanbeige-3b-q4]`nload-on-startup = true`n"
+Check 'Finds the earlier install' (Get-InstalledModel "$box/ours") 'nanbeige-3b-q4'
+$running = @([pscustomobject]@{ Name = 'ollama'; Path = 'C:\x\ollama.exe' }, [pscustomobject]@{ Name = 'llama-server'; Path = 'C:\PiLocal\engine\llama-server.exe' }, [pscustomobject]@{ Name = 'LM Studio'; Path = $null }, [pscustomobject]@{ Name = 'LM Studio'; Path = $null }, [pscustomobject]@{ Name = 'notepad'; Path = 'C:\n.exe' })
+Check 'Names other AI apps that run, not ours' ((Get-RunningAI $running 'C:\PiLocal') -join ', ') 'Ollama, LM Studio'
+Remove-Item $box -Recurse
+
 Check 'Node pin' ($Node.Sha -match '^[0-9a-f]{64}$') $true
 
 if ($WritePresets) {

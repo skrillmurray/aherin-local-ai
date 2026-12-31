@@ -414,10 +414,66 @@ function Get-FreeGB([string]$Path) {
     try { return (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($Path))).AvailableFreeSpace / 1GB } catch { return 0 }
 }
 
-# The usual folder, or the fixed drive with the most room if the model doesn't fit there.
+# ----------------------------------------------------------------------- what is already here -----
+$AIApps = @(
+    @{ Name = 'Ollama'; Process = 'ollama'; Command = 'ollama'; Path = 'Programs\Ollama\ollama.exe' }
+    @{ Name = 'LM Studio'; Process = 'LM Studio'; Command = 'lms'; Path = 'Programs\LM Studio\LM Studio.exe' }
+    @{ Name = 'Jan'; Process = 'Jan'; Command = ''; Path = 'Programs\Jan\Jan.exe' }
+    @{ Name = 'KoboldCpp'; Process = 'koboldcpp'; Command = 'koboldcpp'; Path = '' }
+    @{ Name = 'llama.cpp'; Process = 'llama-server'; Command = 'llama-server'; Path = '' }
+)
+function Get-RunningAI($Processes, [string]$OwnDir) {
+    foreach ($a in $AIApps) {
+        if (@($Processes | Where-Object { $_.Name -eq $a.Process -and -not ($_.Path -and $_.Path.StartsWith($OwnDir)) }).Count) { $a.Name }
+    }
+}
+function Get-InstalledAI {
+    $local = [Environment]::GetFolderPath('LocalApplicationData')
+    foreach ($a in $AIApps) {
+        if (($a.Command -and (Get-Command $a.Command -ErrorAction SilentlyContinue)) -or ($a.Path -and (Test-Path -LiteralPath (Join-Path $local $a.Path)))) { $a.Name }
+    }
+}
+
+# The model an earlier run of this installer set up, if any.
+function Get-InstalledModel([string]$Dir) {
+    $ini = Join-Path $Dir 'models.ini'
+    if (-not (Test-Path -LiteralPath $ini)) { return '' }
+    return [regex]::Match([IO.File]::ReadAllText($ini), '(?m)^\[(.+?)\]').Groups[1].Value
+}
+
+# Folders where other apps keep models in the same file format.
+function Get-ModelFolders {
+    $me = [Environment]::GetFolderPath('UserProfile')
+    $list = @("$me\.lmstudio\models", "$me\.cache\lm-studio\models", "$me\.cache\huggingface\hub", (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'llama.cpp'))
+    if ($env:HF_HOME) { $list += Join-Path $env:HF_HOME 'hub' }
+    return $list
+}
+function Find-LocalCopy([string]$Name, [long]$Size, [string[]]$Folders) {
+    foreach ($folder in $Folders) {
+        if (-not (Test-Path -LiteralPath $folder)) { continue }
+        foreach ($f in @(Get-ChildItem -LiteralPath $folder -Recurse -File -Filter $Name -ErrorAction SilentlyContinue)) {
+            if ((Get-OpenLength $f.FullName) -eq $Size) { return $f.FullName }
+        }
+    }
+    return ''
+}
+# Uses another app's copy if its checksum is right. On the same drive this takes no extra space.
+function Use-LocalCopy([string]$Source, [string]$Target, [string]$Sha) {
+    try {
+        if ((Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash -ne $Sha) { return $false }
+        try { $null = New-Item -ItemType HardLink -Path $Target -Value $Source } catch { Copy-Item -LiteralPath $Source -Destination $Target }
+        Set-Content -LiteralPath "$Target.verified" -Value $Sha -Encoding ASCII
+        return $true
+    } catch { return $false }
+}
+
+# Where an earlier run put things, or the usual folder, or the fixed drive with the most room if the model doesn't fit.
 function Get-TargetDir([double]$NeedGB) {
     if ($InstallDir) { return [IO.Path]::GetFullPath($InstallDir) }
     $usual = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PiLocal\App'
+    $note = Join-Path (Split-Path $usual) 'location.txt'
+    if (Test-Path -LiteralPath $note) { $last = [IO.File]::ReadAllText($note).Trim(); if ($last -and (Get-InstalledModel $last)) { return $last } }
+    if (Get-InstalledModel $usual) { return $usual }
     if (-not $OnWindows -or (Get-FreeGB $usual) -ge $NeedGB) { return $usual }
     $drive = [IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.DriveType -eq 'Fixed' } |
         Sort-Object AvailableFreeSpace -Descending | Select-Object -First 1
@@ -715,6 +771,11 @@ function Invoke-Deployment {
     Row 'Memory' ('{0:N0} GB' -f $sys.RamGB)
     if ($sys.Gpus.Count) { foreach ($g in $sys.Gpus) { Row 'Graphics' ('{0}, {1:N0} GB, driver {2}' -f $g.Name, $g.VramGB, $g.Driver) $White } }
     else { Row 'Graphics' 'No graphics card with its own memory found' $Warn }
+    $current = Get-TargetDir 0; $installed = Get-InstalledModel $current
+    if ($installed) { Row 'Already here' "Your earlier install, with the model $installed" $Good }
+    $apps = @(Get-InstalledAI); $busy = @(Get-RunningAI @(Get-Process | Select-Object Name, Path) $current)
+    if ($apps.Count) { Row 'Other AI apps' ($apps -join ', ') }
+    if ($busy.Count) { Caution "$($busy -join ' and ') is running and may hold the graphics card or its memory. Close it for full speed." }
     if (-not $OnWindows -and -not $CheckOnly) { throw 'This installs on Windows only. Use -CheckOnly to preview it here.' }
     if ($OnWindows -and $sys.Build -lt 17763) { throw 'This needs Windows 10 version 1809 or newer.' }
 
@@ -730,6 +791,7 @@ function Invoke-Deployment {
     foreach ($m in $options) {
         $i++; $tag = ''; $color = $Ice
         if ($m.Id -eq $pick.Id) { $color = $White; $tag = Paint '  << SELECTED' $Good -Bold }
+        if ($m.Id -eq $installed) { $tag += Paint '  installed' $Good }
         Say ('    ' + (Paint "$i" $Blue -Bold) + '  ' + (Paint $m.Name.PadRight(30) $color) + (Paint ('{0,5:N1} GB download   coding test {1,5}' -f ((Get-ModelSize $m) / 1e9), $m.Test) $Dim) + $tag)
         $note = $m.Note; if (-not (Test-OnCard $m $sys.VramGB $sys.RamGB)) { $note += ' Runs on the processor here, so slowly.' }
         Say ('       ' + (Paint $note $Dim))
@@ -748,9 +810,14 @@ function Invoke-Deployment {
     $sizeGB = (Get-ModelSize $pick) / 1GB
     $dir = Get-TargetDir ($sizeGB + 12)
     $modelDir = Join-Path (Join-Path $dir 'models') $pick.Id
-    $have = 0.0
+    $have = 0.0; $copies = @{}; $folders = @(Get-ModelFolders)
     foreach ($f in $pick.Files) {
-        $t = Join-Path $modelDir (Split-Path $f.Path -Leaf); $have += [Math]::Max((Get-OpenLength $t), (Get-OpenLength "$t.part")) / 1GB
+        $t = Join-Path $modelDir (Split-Path $f.Path -Leaf); $got = [Math]::Max((Get-OpenLength $t), (Get-OpenLength "$t.part"))
+        if ($got -lt $f.Size) {
+            $copy = Find-LocalCopy (Split-Path $f.Path -Leaf) $f.Size $folders
+            if ($copy) { $copies[$t] = $copy; if ([IO.Path]::GetPathRoot($copy) -eq [IO.Path]::GetPathRoot($t)) { $got = $f.Size } }
+        }
+        $have += $got / 1GB
     }
     $free = Get-FreeGB $dir
     $work = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'PiWork'
@@ -759,6 +826,9 @@ function Invoke-Deployment {
 
     Section 3 'Deployment plan'
     Row 'Model' ('{0}, {1:N1} GB' -f $pick.Name, ($sizeGB * 1GB / 1e9)) $White
+    if ($copies.Count) { Row 'Reusing' "$($copies.Count) of $(@($pick.Files).Count) model files that another app already downloaded" $Good }
+    elseif ($have -ge $sizeGB - 0.001) { Row 'Download' 'None, the model is already here' $Good }
+    elseif ($have -gt 0.01) { Row 'Download' ('Continues: {0:N1} GB of {1:N1} GB is here' -f ($have * 1GB / 1e9), ($sizeGB * 1GB / 1e9)) $Good }
     Row 'Saved in' ('{0} ({1:N0} GB free)' -f $dir, $free)
     Row 'AI engine' "llama.cpp $EngineBuild, $($engine[0]) package, in the same folder"
     if ($engine[0] -eq 'vulkan' -and $sys.Gpus[0].Name -match 'NVIDIA') { Caution 'Your NVIDIA driver is old. Update it and run this again for more speed.' }
@@ -770,6 +840,7 @@ function Invoke-Deployment {
     if ($OnWindows -and $free -lt ($sizeGB - $have + 7)) {
         throw ('Not enough disk space: this needs about {0:N0} GB free. Pick a smaller model, or another drive with -InstallDir D:\LocalAI.' -f ($sizeGB - $have + 7))
     }
+    if (@(Get-Process llama-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) }).Count) { Caution 'Your local AI is running. Installing restarts it, so let Pi finish first.' }
     if ($CheckOnly) { Say; Ok 'Check finished. Nothing was changed.'; return }
     if ((Read-Choice 'Deploy now? [Y/n]' 'y') -notmatch '^(y|yes)$') { Say; Ok 'Cancelled. Nothing was changed.'; return }
 
@@ -789,7 +860,12 @@ function Invoke-Deployment {
     if (-not $bash) { Caution 'Git Bash was not found. Pi can chat, but needs it to run commands. To add it: winget install Git.Git' }
     $roam = Install-Roam $dir
     foreach ($f in $pick.Files) {
-        Get-ModelFile "https://huggingface.co/$($f.Repo)/resolve/$($f.Commit)/$($f.Path)" (Join-Path $modelDir (Split-Path $f.Path -Leaf)) $f.Size $f.Sha
+        $t = Join-Path $modelDir (Split-Path $f.Path -Leaf)
+        if ($copies.ContainsKey($t)) {
+            Say ('    ' + (Paint "Checking the copy in $($copies[$t])" $Dim))
+            if (Use-LocalCopy $copies[$t] $t $f.Sha) { Ok 'It is the right one, so nothing to download' } else { Caution 'It is a different version, so this downloads its own.' }
+        }
+        Get-ModelFile "https://huggingface.co/$($f.Repo)/resolve/$($f.Commit)/$($f.Path)" $t $f.Size $f.Sha
     }
 
     $port = Select-Port 9931; $key = Get-ApiKey $dir; $context = Get-ContextSize $pick $sys.VramGB
@@ -798,6 +874,8 @@ function Invoke-Deployment {
     Write-Text (Join-Path $dir 'pi\models.json') (Get-PiModels $pick $port $context)
     # Always in the user's own profile: Pi Roam keeps chats and keys here.
     $roamData = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PiLocal\Roam'; $nodeExe = ''; $roamScript = ''
+    New-Item -ItemType Directory -Force -Path (Split-Path $roamData) | Out-Null
+    Write-Text (Join-Path (Split-Path $roamData) 'location.txt') $dir
     if ($roam) {
         $nodeExe = $roam.Node; $roamScript = $roam.Script
         New-Item -ItemType Directory -Force -Path $roamData | Out-Null

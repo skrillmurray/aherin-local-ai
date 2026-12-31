@@ -82,6 +82,7 @@ The picks follow scores and speeds published by [Hearthscale](https://hearthscal
 - **Stop everything:** run `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\PiLocal\App\Start-Pi.ps1" -Stop` in PowerShell. Use your own folder if the plan showed another one.
 - **Another browser:** the same command with `-ShowLink` instead of `-Stop` prints a sign-in link to paste there.
 - **Another model:** run the installer again and choose it.
+- **Already installed:** the installer finds its earlier install, and tells you if Ollama, LM Studio or another AI app is running. If LM Studio or Hugging Face tools already downloaded the exact same model file, it uses that copy.
 - **Interrupted download:** run it again and it continues.
 
 ## Remove it
