@@ -2,6 +2,12 @@
 
 Turn a Windows gaming PC into a private AI workstation. The installer looks at your graphics card and memory, recommends a model that suits them, and sets everything up. Your prompts and files stay on your PC.
 
+**Install:** open PowerShell and paste this line.
+
+```powershell
+iwr -useb https://raw.githubusercontent.com/skrillmurray/aherin-local-ai/main/install.ps1 | iex
+```
+
 ![The installer scanning a PC and recommending a model](docs/preview.png)
 
 *A `-CheckOnly` preview for a simulated PC with an 8 GB card and 16 GB of memory.*
@@ -10,12 +16,7 @@ Turn a Windows gaming PC into a private AI workstation. The installer looks at y
 
 You need Windows 10 (1809) or 11, 64-bit, and room for the model (1 to 32 GB).
 
-1. Open PowerShell from the Start menu and paste this:
-
-   ```powershell
-   iwr -useb https://raw.githubusercontent.com/skrillmurray/aherin-local-ai/main/install.ps1 | iex
-   ```
-
+1. Open PowerShell from the Start menu and paste the line at the top of this page.
 2. Press Enter to take the recommended model, or type a number for another. Nothing is installed until you say yes.
 3. If Pi's installer asks about Git Bash, press Enter to accept. Pi needs it to run commands.
 4. When it finishes, open **Pi** on your desktop. Pi Roam opens in your browser, already signed in.
