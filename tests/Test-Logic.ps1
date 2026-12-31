@@ -19,7 +19,7 @@ function Check($What, $Got, $Want) { if ("$Got" -eq "$Want") { "ok    $What -> $
 # Real PCs report a little less than the box says.
 $cases = @(
     @(32, 64, 'muse-1.5-q6'), @(24, 32, 'muse-1.5-q4'), @(16, 32, 'qwen4-35b-q4'), @(16, 24, 'qwen4-35b-q3'), @(16, 16, 'qwen4-35b-q2'),
-    @(12, 32, 'qwen4-35b-q3'), @(12, 16, 'qwen4-35b-q2-small'), @(12, 8, 'nanbeige-3b-q6'), @(8, 32, 'qwen4-35b-q2-small'), @(8, 16, 'qwen4-35b-q2-small'),
+    @(12, 32, 'qwen4-35b-q3'), @(12, 16, 'qwen4-35b-q2-small'), @(12, 8, 'nanbeige-3b-q6'), @(8, 32, 'nanbeige-3b-q4'), @(8, 16, 'nanbeige-3b-q4'),
     @(8, 8, 'nanbeige-3b-q4'), @(6, 16, 'nanbeige-3b-q4'), @(4, 8, 'qwen3.5-4b-q4'), @(0, 32, 'qwen3.5-2b-q4'), @(0, 8, 'qwen3.5-2b-q4'), @(0, 4, 'qwen3.5-0.8b-q8'))
 foreach ($c in $cases) {
     $v = [Math]::Max(0, $c[0] - 0.05); $r = $c[1] - 0.4

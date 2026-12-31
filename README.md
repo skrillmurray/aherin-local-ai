@@ -56,8 +56,7 @@ The goal is the smartest model that writes 40 to 60 tokens per second. The insta
 | 16 GB | 32 GB / 24 GB / 16 GB | Qwen4 35B, 4-bit / 3-bit / 2-bit |
 | 12 GB | 24 GB or more / 16 GB | Qwen4 35B, 3-bit / smallest 2-bit |
 | 12 GB | 8 GB | Nanbeige4.3 3B, 6-bit |
-| 8 GB | 16 GB or more | Qwen4 35B, smallest 2-bit |
-| 8 GB | 8 GB | Nanbeige4.3 3B, 4-bit |
+| 8 GB | 8 GB or more | Nanbeige4.3 3B, 4-bit |
 | 6 GB | 8 GB or more | Nanbeige4.3 3B, 4-bit |
 | 4 GB | 8 GB or more | Qwen3.5 4B |
 | None | 8 GB or more | Qwen3.5 2B, below the speed goal on many PCs |
@@ -66,6 +65,8 @@ The goal is the smartest model that writes 40 to 60 tokens per second. The insta
 Cards with 24 GB or more can also choose **Qwen4 35B, precise 4-bit**. Muse stays the recommendation there because it solves more of the coding test.
 
 Two more are in the list but never recommended: **Qwen4 35B abliterated**, 4-bit and 2-bit, for 8 GB cards and up. They are [SC117's changed version](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF) of Qwen4, which refuses far fewer requests. That also means fewer safety limits, so check what it tells you and what it runs.
+
+On 8 GB cards, Qwen4 is smarter but can be very slow: it wrote 5 tokens per second on the first RTX 3070 it was tried on. It stays in the list as a choice.
 
 The picks follow scores and speeds published by [Hearthscale](https://hearthscale.com/blog/local-llm-for-coding) and each model maker's own settings. They have not all been measured with this installer yet. If yours is slow, [open an issue](../../issues) with your card, memory, model and speed.
 

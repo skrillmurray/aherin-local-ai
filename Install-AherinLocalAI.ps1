@@ -94,8 +94,8 @@ $Catalog = @(
               Path = 'UD-IQ2_S/Qwen4-35B-A3B-UD-IQ2_S-00002-of-00002.gguf'
               Sha = '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4' }) }
     @{ Id = 'qwen4-35b-q2-small'; Name = 'Qwen4 35B, smallest 2-bit'; Family = 'qwen4'; Test = '21.2%'
-       Vram = 7.5; Ram = 15; NoCard = 30; PickVram = 7.5; PickRam = 15
-       Note = 'Measured elsewhere: 44 tokens/s on an 8 GB RTX 5060 laptop.'
+       Vram = 7.5; Ram = 15; NoCard = 30; PickVram = 11; PickRam = 15
+       Note = 'Can be slow on 8 GB cards: 5 tokens/s on an RTX 3070, 44 on an RTX 5060 laptop.'
        Files = @(
            @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 12396617824
               Path = 'UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf'
@@ -874,7 +874,7 @@ function Invoke-Deployment {
     Row 'AI engine' "llama.cpp $EngineBuild, $($engine[0]) package, in the same folder"
     if ($engine[0] -eq 'vulkan' -and $sys.Gpus[0].Name -match 'NVIDIA') { Caution 'Your NVIDIA driver is old. Update it and run this again for more speed.' }
     if ($hasPi) { Row 'Agent' 'Pi is already installed' } else { Row 'Agent' 'Install Pi with the official pi.dev script (it may offer Node.js and Git)' }
-    Row 'Web page' "Pi Roam $RoamVersion, with its own copy of Node.js. Early on Windows, so Pi in a terminal is there too."
+    Row 'Web page' "Pi Roam $RoamVersion, with its own Node.js (still early on Windows)"
     Row 'Shortcuts' '"Pi" and "Pi (terminal)" on the desktop'
     Row 'Work folder' $work
     Row 'Network' 'This PC only, protected by a random key.'
