@@ -626,6 +626,7 @@ param([switch]$Terminal, [switch]$ShowLink, [switch]$ServerOnly, [switch]$Stop)
 $dir = '@DIR@'; $port = @PORT@; $model = '@MODEL@'; $llama = '@LLAMA@'
 $node = '@NODE@'; $roam = '@ROAM@'; $roamData = '@ROAMDATA@'
 if ($Stop) {
+    $ErrorActionPreference = 'Continue'   # Pi Roam writes notes to the error stream
     if ($node) { & $node $roam stop --dir $roamData 2>&1 | Out-Null }
     Get-Process llama-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $llama } | Stop-Process -Force
     Write-Host 'Stopped.'; exit 0
