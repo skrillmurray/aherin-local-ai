@@ -671,10 +671,133 @@ function Get-PiModels($M, [int]$Port, [int]$Context, [string]$Key = '$LLAMA_API_
     return @{ providers = @{ 'this-pc' = @{ baseUrl = "http://127.0.0.1:$Port/v1"; api = 'openai-completions'; apiKey = $Key; models = @($entry) } } } | ConvertTo-Json -Depth 8
 }
 
-# Pi Roam's own settings: its port, and new chats start in the work folder.
-function Get-RoamConfig([int]$Port, [string]$WorkDir) {
+# When to shorten a long chat (compaction), and how much of its end to keep. Pi's own numbers, 16384 and 20000, are
+# made for big contexts. In a small one the chat outgrows the model, or Pi shortens it again after every answer.
+function Get-Compaction([int]$Context) {
+    return @{ reserveTokens = [int][Math]::Min(16384, $Context / 4); keepRecentTokens = [int][Math]::Min(20000, $Context / 4) }
+}
+
+# Plugins for Pi in the terminal. These come with Pi itself and take about 270 tokens together.
+$PiPlugins = 'permission-gate.ts', 'protected-paths.ts', 'git-checkpoint.ts', 'plan-mode/index.ts', 'todo.ts', 'question.ts',
+             'handoff.ts', 'inline-bash.ts', 'bookmark.ts', 'session-name.ts', 'commands.ts'
+# These take about 4,600 tokens, so only models with a context of 65536 or more get them. Pinned to exact versions.
+$PiPackages = 'npm:pi-subagents@0.91.0', 'git:github.com/obra/superpowers@522986dabe61efd8bee711a6ffe30df679cf6195'
+$PiPackagesFrom = 65536
+
+# A memory that lasts from one chat to the next. Takes about 330 tokens.
+$PiMemory = @'
+// Memory across sessions: one fact per Markdown file in the memory folder, plus MEMORY.md, an index with one line per
+// memory. The index is part of the prompt; the model reads and writes the files with its normal tools. /memory shows it.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
+
+const MEMORY_DIR = join(getAgentDir(), "memory");
+const INDEX = join(MEMORY_DIR, "MEMORY.md");
+const MAX_INDEX_CHARS = 4000; // keeps the prompt small for local models
+
+function readIndex(): string {
+	if (!existsSync(MEMORY_DIR)) mkdirSync(MEMORY_DIR, { recursive: true });
+	if (!existsSync(INDEX)) writeFileSync(INDEX, "");
+	const text = readFileSync(INDEX, "utf8").trim();
+	return text.length > MAX_INDEX_CHARS ? `${text.slice(0, MAX_INDEX_CHARS)}\n(index cut off here)` : text;
+}
+
+function buildSection(index: string): string {
+	return [
+		`You have a persistent memory directory at ${MEMORY_DIR}. It survives across sessions.`,
+		"Reading: the index below lists every memory. When one looks relevant to the task, read its file before acting. Memories reflect what was true when written, so verify paths and commands before relying on them.",
+		"Saving: save only durable facts that change how you work: user preferences, corrections, non-obvious facts about this PC. Do not save task status or anything already in the code. Never save secrets.",
+		"Each memory is one file `<kebab-slug>.md` in that directory. After writing one, add a line to MEMORY.md: `- [Title](file.md): hook`. Update an existing memory rather than duplicating it, and delete wrong ones.",
+		"<index>",
+		index || "(no memories yet)",
+		"</index>",
+	].join("\n");
+}
+
+export default function memory(pi: ExtensionAPI) {
+	pi.on("before_agent_start", (event) => {
+		event.systemPromptOptions.sections.memory = buildSection(readIndex());
+	});
+	pi.registerCommand("memory", {
+		description: "Show the persistent memory index",
+		handler: async (_args, ctx) => ctx.ui.notify(readIndex() || `No memories yet (${MEMORY_DIR})`, "info"),
+	});
+}
+'@
+
+# Pi's settings, on top of what is there: the person's own choices stay.
+function Get-PiSettings([string]$Old, [int]$Context, [string[]]$Plugins) {
+    $set = $null
+    if ($Old) { try { $set = $Old | ConvertFrom-Json } catch { $set = $null } }
+    if ($set -isnot [Management.Automation.PSCustomObject]) { $set = New-Object PSObject }
+    $compaction = New-Object PSObject
+    if ($set.PSObject.Properties['compaction'] -and $set.compaction) { $compaction = $set.compaction }
+    foreach ($e in (Get-Compaction $Context).GetEnumerator()) { $compaction | Add-Member -NotePropertyName $e.Key -NotePropertyValue $e.Value -Force }
+    $set | Add-Member -NotePropertyName compaction -NotePropertyValue $compaction -Force
+    $list = @(); if ($set.PSObject.Properties['extensions']) { $list = @($set.extensions) }
+    $list += @($Plugins | Where-Object { $list -notcontains $_ })
+    $set | Add-Member -NotePropertyName extensions -NotePropertyValue @($list | Where-Object { $_ }) -Force
+    # A smaller model than last time has no room for the big ones.
+    if ($Context -lt $PiPackagesFrom -and $set.PSObject.Properties['packages']) { $set.packages = @($set.packages | Where-Object { $PiPackages -notcontains $_ }) }
+    return $set | ConvertTo-Json -Depth 20
+}
+
+# The plugins inside the installed Pi. npm puts its packages beside the pi command.
+function Find-PiPlugins {
+    $pi = Get-Command pi -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $pi) { return @() }
+    $folder = Join-Path (Split-Path $pi.Source) 'node_modules\@earendil-works\pi-coding-agent\examples\extensions'
+    return @($PiPlugins | ForEach-Object { Join-Path $folder $_ } | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { $_.Replace('\', '/') })
+}
+
+function Install-PiPlugins([string]$PiDir, [int]$Context) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $PiDir 'extensions') | Out-Null
+    Write-Text (Join-Path $PiDir 'extensions\memory.ts') $PiMemory
+    $file = Join-Path $PiDir 'settings.json'; $old = ''
+    if (Test-Path -LiteralPath $file) { $old = [IO.File]::ReadAllText($file) }
+    $found = @(Find-PiPlugins)
+    if ($found.Count -lt $PiPlugins.Count) { Caution "Found $($found.Count) of the $($PiPlugins.Count) plugins that come with Pi. Pi works without the others." }
+    Write-Text $file (Get-PiSettings $old $Context $found)
+    $names = @('memory') + @($found | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension(($_ -replace '/index\.ts$', '')) })
+    if ($Context -ge $PiPackagesFrom) {
+        $before = $env:PI_CODING_AGENT_DIR; $env:PI_CODING_AGENT_DIR = $PiDir
+        $ErrorActionPreference = 'Continue'   # Pi and npm write notes to the error stream
+        foreach ($p in $PiPackages) {
+            $name = $p -replace '^.*[:/]([^/@]+)@.*$', '$1'
+            $log = @(& pi install $p 2>&1 | ForEach-Object { "$_" })
+            if ($LASTEXITCODE -eq 0) { $names += $name } else { Caution "The plugin $name could not be installed: $(($log | Select-Object -Last 2) -join ' ')" }
+        }
+        $ErrorActionPreference = 'Stop'; $env:PI_CODING_AGENT_DIR = $before
+    }
+    Ok "Plugins for Pi in the terminal: $($names -join ', ')"
+}
+
+# Pi Roam has no setting for compaction, but takes it from a plugin. backgroundTokens = 0: the server does one thing at a time.
+$RoamPluginCode = @'
+import { defineFacet } from "@earendil-works/pi-roam/v1";
+import { HarnessSettings } from "@earendil-works/pi-roam/v1/worker/harness";
+
+export default defineFacet((_host, self) => {
+	self.contribute(HarnessSettings, { compaction: { reserveTokens: @RESERVE@, keepRecentTokens: @KEEP@, backgroundTokens: 0 } });
+});
+'@
+function Write-RoamPlugin([string]$Dir, [int]$Context) {
+    $folder = Join-Path $Dir 'roam-compaction'; $about = 'Shortens long chats in time for the context size of the model on this PC.'
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    $k = Get-Compaction $Context
+    Write-Text (Join-Path $folder 'plugin.json') (@{ name = 'this-pc.compaction'; version = '1.0.0'; title = 'Compaction for this PC'; description = $about } | ConvertTo-Json)
+    Write-Text (Join-Path $folder 'package.json') (@{ name = 'this-pc-compaction'; version = '1.0.0'; private = $true; type = 'module'; peerDependencies = @{ '@earendil-works/pi-roam' = "^$RoamVersion" } } | ConvertTo-Json)
+    Write-Text (Join-Path $folder 'README.md') "# Compaction for this PC`n`n$about The installer writes this folder.`n"
+    Write-Text (Join-Path $folder 'plugin.ts') "import { plugin } from `"@earendil-works/pi-roam/v1`";`n`nexport const compactionPlugin = plugin(`"this-pc.compaction`");`n"
+    Write-Text (Join-Path $folder 'worker.ts') $RoamPluginCode.Replace('@RESERVE@', "$($k.reserveTokens)").Replace('@KEEP@', "$($k.keepRecentTokens)")
+    return $folder.Replace('\', '/')
+}
+
+# Pi Roam's own settings: its port, its extra plugin, and new chats start in the work folder.
+function Get-RoamConfig([int]$Port, [string]$WorkDir, [string]$Plugin) {
     $place = @{ kind = 'folder'; location = @{ machine = @{ thing = 'pi.environments.this-device' }; folder = $WorkDir } }
-    return @{ port = $Port; kinds = @{ 'pi.sessions.defaults' = @{ value = @{ location = $place } } } } | ConvertTo-Json -Depth 8
+    return @{ port = $Port; plugins = @{ sources = @($Plugin) }; kinds = @{ 'pi.sessions.defaults' = @{ value = @{ location = $place } } } } | ConvertTo-Json -Depth 8
 }
 
 # Settings per model family and card, following the makers' own advice.
@@ -876,6 +999,10 @@ function Invoke-Deployment {
     if ($hasPi) { Row 'Agent' 'Pi is already installed' } else { Row 'Agent' 'Install Pi with the official pi.dev script (it may offer Node.js and Git)' }
     Row 'Web page' "Pi Roam $RoamVersion, with its own Node.js (still early on Windows)"
     Row 'Shortcuts' '"Pi" and "Pi (terminal)" on the desktop'
+    $extra = 'Memory, plans, to-do list, undo points, a check before risky commands'
+    if ((Get-ContextSize $pick $sys.VramGB) -ge $PiPackagesFrom) { $extra += ', subagents, superpowers' }
+    Row 'Plugins' "$extra (terminal)"
+    Row 'Long chats' 'Shortened in time for this model, in both'
     Row 'Work folder' $work
     Row 'Network' 'This PC only, protected by a random key.'
     if ($OnWindows -and $free -lt ($sizeGB - $have + 7)) {
@@ -913,6 +1040,7 @@ function Invoke-Deployment {
     Write-Text (Join-Path $dir 'models.ini') (Get-Preset $pick $modelDir $sys.VramGB)
     New-Item -ItemType Directory -Force -Path (Join-Path $dir 'pi') | Out-Null
     Write-Text (Join-Path $dir 'pi\models.json') (Get-PiModels $pick $port $context)
+    Install-PiPlugins (Join-Path $dir 'pi') $context
     # Always in the user's own profile: Pi Roam keeps chats and keys here.
     $roamData = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PiLocal\Roam'; $nodeExe = ''; $roamScript = ''
     New-Item -ItemType Directory -Force -Path (Split-Path $roamData) | Out-Null
@@ -921,7 +1049,7 @@ function Invoke-Deployment {
         $nodeExe = $roam.Node; $roamScript = $roam.Script
         New-Item -ItemType Directory -Force -Path $roamData | Out-Null
         Write-Text (Join-Path $roamData 'models.json') (Get-PiModels $pick $port $context $key)
-        Write-Text (Join-Path $roamData 'pi.json') (Get-RoamConfig (Select-Port 9941) $work)
+        Write-Text (Join-Path $roamData 'pi.json') (Get-RoamConfig (Select-Port 9941) $work (Write-RoamPlugin $dir $context))
     }
     $text = $Launcher.Replace('@DIR@', $dir.Replace("'", "''")).Replace('@PORT@', "$port").Replace('@MODEL@', $pick.Id).Replace('@LLAMA@', $llama.Replace("'", "''")).
         Replace('@NODE@', $nodeExe.Replace("'", "''")).Replace('@ROAMDATA@', $roamData.Replace("'", "''")).Replace('@ROAM@', $roamScript.Replace("'", "''"))

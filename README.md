@@ -70,6 +70,27 @@ On 8 GB cards, Qwen4 is smarter but can be very slow: it wrote 5 tokens per seco
 
 The picks follow scores and speeds published by [Hearthscale](https://hearthscale.com/blog/local-llm-for-coding) and each model maker's own settings. They have not all been measured with this installer yet. If yours is slow, [open an issue](../../issues) with your card, memory, model and speed.
 
+## Plugins
+
+Long chats are shortened in time for your model's context, in both the browser and the terminal. Pi's own setting is made for big cloud models: with a small model, chats outgrow it or get shortened after every answer.
+
+**Pi (terminal)** also gets these plugins. Together they take about 600 tokens of the model's context:
+
+| Plugin | What it does |
+| --- | --- |
+| memory | Remembers facts from one chat to the next. `/memory` shows them |
+| plan-mode | `/plan` looks and plans first, without changing files |
+| todo, question | The model keeps a to-do list, and asks you when something is unclear |
+| git-checkpoint | In a Git folder, offers to restore the code when you go back in a chat |
+| permission-gate | Asks before `rm -rf`, `sudo` and similar. It does not catch every risky command |
+| protected-paths | Keeps Pi's edit tools out of `.env`, `.git` and `node_modules` |
+| handoff | `/handoff <task>` starts a fresh chat with what matters from this one |
+| inline-bash, bookmark, session-name, commands | Small helpers: `!{command}` in a message, `/bookmark`, `/session-name`, `/commands` |
+
+Models with a context of 65,536 tokens or more (Muse, and Qwen4 on cards with 12 GB and up) also get [pi-subagents](https://github.com/nicobailon/pi-subagents) and [superpowers](https://github.com/obra/superpowers). They take about 4,600 tokens more, too many for the small models. Pi Roam can't load terminal plugins, but has subagents and more of its own.
+
+To switch plugins off, run `$env:PI_CODING_AGENT_DIR = "$env:LOCALAPPDATA\PiLocal\App\pi"; pi config` in PowerShell.
+
 ## Options
 
 | Option | What it does |

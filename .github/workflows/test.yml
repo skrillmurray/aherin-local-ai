@@ -43,6 +43,15 @@ jobs:
           $answer = '' | pi --model this-pc/qwen3.5-0.8b-q8 -p 'Reply with the word ready.' | Out-String
           "Pi said: $answer"
           if (-not $answer.Trim()) { throw 'Pi gave no answer' }
+      - name: Plugins are in place, and the big ones install
+        shell: powershell
+        run: |
+          $dir = "$env:RUNNER_TEMP\Local AI"
+          $env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path
+          $set = Get-Content "$dir\pi\settings.json" -Raw | ConvertFrom-Json
+          if ($set.extensions.Count -ne 11 -or $set.compaction.reserveTokens -ne 4096) { $set | ConvertTo-Json; throw 'Wrong Pi settings' }
+          if (-not (Test-Path "$dir\pi\memory\MEMORY.md")) { throw 'The memory plugin did not run' }
+          & tests\Test-Plugins.ps1 "$env:RUNNER_TEMP\big pi"
       - name: Pi Roam answers in Edge
         shell: powershell
         run: |
@@ -53,6 +62,11 @@ jobs:
           if ($link -notmatch '^http://127\.0\.0\.1:99\d\d/') { throw 'No sign-in link' }
           node roam-chat.mjs $link "$test\roam.png" PiWork
           if ($LASTEXITCODE) { Get-Content "$env:LOCALAPPDATA\PiLocal\Roam\logs\server.log" -Tail 40; exit 1 }
+          $ErrorActionPreference = 'Continue'
+          $list = & (Resolve-Path "$dir\node-*\node.exe") (Resolve-Path "$dir\roam-*\node_modules\@earendil-works\pi-roam\dist\pi-roam.js") plugin list --json --dir "$env:LOCALAPPDATA\PiLocal\Roam" | Out-String
+          $mine = ($list | ConvertFrom-Json).plugins | Where-Object { $_.name -eq 'this-pc.compaction' }
+          $mine | ConvertTo-Json -Depth 5
+          if (-not $mine -or $mine.state -notin 'loaded', 'on_pending') { throw 'Pi Roam did not take the compaction plugin' }
       - name: Second run reuses what is there
         timeout-minutes: 8
         shell: cmd

@@ -9,7 +9,7 @@ if ($errors.Count) { $errors; exit 1 }
 # Load the functions and tables only, not the part that runs.
 $OnWindows = $false; $Script:Fancy = $false; $Yes = $true; $InstallDir = ''
 foreach ($n in $ast.EndBlock.Statements) {
-    $isTable = $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$(Catalog|Engines|EngineBuild|Node|RoamVersion|Launcher|AIApps|Glyphs|Blue|Good|Esc)$'
+    $isTable = $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$(Catalog|Engines|EngineBuild|Node|RoamVersion|Launcher|PiPlugins|PiPackages|PiPackagesFrom|PiMemory|RoamPluginCode|AIApps|Glyphs|Blue|Good|Esc)$'
     if ($isTable -or $n -is [Management.Automation.Language.FunctionDefinitionAst]) { . ([scriptblock]::Create($n.Extent.Text)) }
 }
 . ([scriptblock]::Create(($ast.EndBlock.Statements | Where-Object { $_.Extent.Text -match '^\$(Blue|Good|Ice|White|Dim|Warn|Bad) = ' } | ForEach-Object { $_.Extent.Text }) -join "`n"))
@@ -40,7 +40,7 @@ $m = $Catalog | Where-Object { $_.Id -eq 'qwen3.5-0.8b-q8' }
 $roam = (Get-PiModels $m 9931 16384 'abc123' | ConvertFrom-Json).providers.'this-pc'
 Check 'Roam gets the key itself' $roam.apiKey 'abc123'
 Check 'Pi gets the name of the key' (Get-PiModels $m 9931 16384 | ConvertFrom-Json).providers.'this-pc'.apiKey '$LLAMA_API_KEY'
-$config = Get-RoamConfig 9941 'C:\Users\Jo O''Neil\PiWork' | ConvertFrom-Json
+$config = Get-RoamConfig 9941 'C:\Users\Jo O''Neil\PiWork' 'C:/p' | ConvertFrom-Json
 $start = $config.kinds.'pi.sessions.defaults'.value.location
 Check 'Roam port' $config.port 9941
 Check 'Roam start folder' "$($start.kind) $($start.location.folder)" 'folder C:\Users\Jo O''Neil\PiWork'
@@ -82,6 +82,26 @@ Check 'Finds the earlier install' (Get-InstalledModel "$box/ours") 'nanbeige-3b-
 $running = @([pscustomobject]@{ Name = 'ollama'; Path = 'C:\x\ollama.exe' }, [pscustomobject]@{ Name = 'llama-server'; Path = 'C:\PiLocal\engine\llama-server.exe' }, [pscustomobject]@{ Name = 'LM Studio'; Path = $null }, [pscustomobject]@{ Name = 'LM Studio'; Path = $null }, [pscustomobject]@{ Name = 'notepad'; Path = 'C:\n.exe' })
 Check 'Names other AI apps that run, not ours' ((Get-RunningAI $running 'C:\PiLocal') -join ', ') 'Ollama, LM Studio'
 Remove-Item $box -Recurse
+
+# Compaction has to leave room in small contexts: Pi's own numbers (16384 and 20000) are for big ones.
+foreach ($c in @(16384, '4096 4096'), @(24576, '6144 6144'), @(65536, '16384 16384'), @(131072, '16384 20000')) {
+    $k = Get-Compaction $c[0]; Check "Compaction at $($c[0])" "$($k.reserveTokens) $($k.keepRecentTokens)" $c[1]
+}
+$old = '{"theme":"dark","extensions":["C:/mine.ts","C:/pi/todo.ts"],"packages":["npm:mine","npm:pi-subagents@0.91.0"],"compaction":{"enabled":false}}'
+$n = Get-PiSettings $old 24576 @('C:/pi/todo.ts', 'C:/pi/question.ts') | ConvertFrom-Json
+Check 'Pi settings keep what the person set' "$($n.theme) $($n.compaction.enabled) $($n.packages -join ',')" 'dark False npm:mine'
+Check 'Pi settings get the plugins once' ($n.extensions -join ' ') 'C:/mine.ts C:/pi/todo.ts C:/pi/question.ts'
+Check 'Pi settings get the compaction' "$($n.compaction.reserveTokens) $($n.compaction.keepRecentTokens)" '6144 6144'
+Check 'Big packages stay with a big context' ((Get-PiSettings $old 65536 @() | ConvertFrom-Json).packages -join ',') 'npm:mine,npm:pi-subagents@0.91.0'
+Check 'One plugin is still a list' ((Get-PiSettings '' 16384 @('C:/a.ts')) -match '"extensions":\s*\[') $true
+Check 'Unreadable Pi settings are replaced' ((Get-PiSettings '{oops' 16384 @() | ConvertFrom-Json).compaction.reserveTokens) 4096
+$spot = Join-Path ([IO.Path]::GetTempPath()) "plugins-$PID"; $null = New-Item -ItemType Directory $spot
+$made = Write-RoamPlugin $spot 24576
+Check 'Roam plugin' "$((Get-Content "$made/plugin.json" -Raw | ConvertFrom-Json).name) $((Get-Content "$made/worker.ts" -Raw) -match 'reserveTokens: 6144, keepRecentTokens: 6144, backgroundTokens: 0')" 'this-pc.compaction True'
+$r = Get-RoamConfig 9941 'C:/w' $made | ConvertFrom-Json
+Check 'Roam loads it' "$($r.plugins.sources -join ',') $($r.port)" "$made 9941"
+Remove-Item $spot -Recurse
+Check 'No brand in the plugins' (($PiMemory + $RoamPluginCode) -match 'aherin') $false
 
 Check 'Node pin' ($Node.Sha -match '^[0-9a-f]{64}$') $true
 
