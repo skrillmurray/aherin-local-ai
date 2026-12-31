@@ -53,26 +53,16 @@ $Catalog = @(
            @{ Repo = 'meta-models/Muse-Glimmer-1.5-30B-GGUF'; Commit = '916bf4e6737f6e99751310a7d4c569f21da516aa'; Size = 1883980192
               Path = 'dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf'
               Sha = 'f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2' }) }
-    @{ Id = 'qwen4-35b-q6'; Name = 'Qwen4 35B, 6-bit'; Family = 'qwen4'; Test = '21.2%'
-       Vram = 22.5; Ram = 30; NoCard = 999; PickVram = 999; PickRam = 999
-       Note = 'Qwen4 at high precision, for 24 GB cards and up. Uses some system memory on 24 GB.'
-       Files = @(
-           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 29186981984
-              Path = 'UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf'
-              Sha = '803fa804febe849e9a649f688b158fd1aeaf2a47e4a2a73379987f08e8948745' },
-           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 21760487616
-              Path = 'UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf'
-              Sha = '537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e' }) }
-    @{ Id = 'qwen4-35b-q5'; Name = 'Qwen4 35B, 5-bit'; Family = 'qwen4'; Test = '21.2%'
+    @{ Id = 'qwen4-35b-q4-xl'; Name = 'Qwen4 35B, precise 4-bit'; Family = 'qwen4'; Test = '21.2%'
        Vram = 22.5; Ram = 15; NoCard = 999; PickVram = 999; PickRam = 999
-       Note = 'More precise than 4-bit, and a smaller download than 6-bit.'
+       Note = 'The precise Qwen4 for 24 GB cards. Only a little goes to system memory.'
        Files = @(
-           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 27017822816
-              Path = 'UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf'
-              Sha = 'c771c1adb2327a9948a272853e727b2e416a2e8f05b1f2dd4dfc73a9cb05db5d' },
-           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 15360344256
-              Path = 'UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf'
-              Sha = '936673997e4764f046df6db5b59875c26b2b7cd0dfeb4e369458b02bb9c2f25e' }) }
+           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 25096552544
+              Path = 'UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf'
+              Sha = 'a890a0e126b81d9718d67d35f848c6e92d63d25e34984d4d2d663cedb40fd9ce' },
+           @{ Repo = 'unsloth/Qwen4-35B-A3B-GGUF'; Commit = 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda'; Size = 11520258240
+              Path = 'UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf'
+              Sha = '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4' }) }
     @{ Id = 'qwen4-35b-q4'; Name = 'Qwen4 35B, 4-bit'; Family = 'qwen4'; Test = '21.2%'
        Vram = 7.5; Ram = 30; NoCard = 999; PickVram = 15; PickRam = 30
        Note = 'Measured elsewhere: 63-84 tokens/s on a 16 GB RTX 5060 Ti, 29 on an 8 GB RTX 4060.'
