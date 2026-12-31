@@ -13,7 +13,13 @@ You need Windows 10 (1809) or 11, 64-bit, and room for the model (1 to 32 GB).
 1. Download this project (**Code → Download ZIP**) and unpack it.
 2. Double-click **Install-AherinLocalAI.cmd**.
 3. Press Enter to take the recommended model, or type a number for another. Nothing changes until you say yes.
-4. When it finishes, open **Aherin Local AI** on your desktop.
+4. When it finishes, open **Pi** on your desktop. Pi Roam opens in your browser, already signed in.
+
+Prefer one command? Paste this into PowerShell instead of steps 1 and 2:
+
+```powershell
+irm https://raw.githubusercontent.com/skrillmurray/aherin-local-ai/main/Install-AherinLocalAI.ps1 -OutFile "$env:TEMP\Install-AherinLocalAI.ps1"; powershell -ExecutionPolicy Bypass -File "$env:TEMP\Install-AherinLocalAI.ps1"
+```
 
 To see what it would do without changing anything, open PowerShell in the folder and run:
 
@@ -22,7 +28,7 @@ powershell -ExecutionPolicy Bypass -File .\Install-AherinLocalAI.ps1 -CheckOnly
 ```
 
 > [!WARNING]
-> The Pi agent can run commands and change files without asking first. The shortcut opens it in `AherinAI` in your user folder. That is a starting place, not a wall: it can reach your other files too.
+> The Pi agent can run commands and change files without asking first. It starts in `PiWork` in your user folder. That is a starting place, not a wall: it can reach your other files too.
 
 ## What you get
 
@@ -31,6 +37,11 @@ powershell -ExecutionPolicy Bypass -File .\Install-AherinLocalAI.ps1 -CheckOnly
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | Runs the model on your graphics card |
 | A model | Picked for your PC, see below |
 | [Pi](https://pi.dev) | The agent you talk to. It writes code, runs commands and works with files |
+| [Pi Roam](https://www.npmjs.com/package/@earendil-works/pi-roam) | Pi as a page in your browser: chats, projects, files and terminals |
+
+You get two shortcuts. **Pi** opens Pi Roam in the browser. **Pi (terminal)** opens Pi in a terminal, which uses less memory. Each keeps its own chats.
+
+Pi Roam's makers call its Windows version "in progress". SSH hosts don't work there yet, for example. If it can't start, the main shortcut opens Pi in the terminal instead.
 
 ## Which model you get
 
@@ -66,15 +77,17 @@ The picks follow scores and speeds published by [Hearthscale](https://hearthscal
 ## Good to know
 
 - **Gaming:** the model leaves the graphics card after 10 idle minutes. To free it at once, close the `llama-server` window in the taskbar.
-- **Safety:** the server only listens on your own PC and needs a random key. The engine and models are pinned to exact versions and checked before use. Pi comes from its official installer.
+- **Safety:** the server only listens on your own PC and needs a random key. The engine and models are pinned to exact versions and checked before use. Pi comes from its official installer, and Pi Roam from npm at a fixed version. Pi Roam also listens on your own PC only, and opens with a one-time link.
+- **Stop everything:** run `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\PiLocal\App\Start-Pi.ps1" -Stop` in PowerShell. Use your own folder if the plan showed another one.
+- **Another browser:** the same command with `-ShowLink` instead of `-Stop` prints a sign-in link to paste there.
 - **Another model:** run the installer again and choose it.
 - **Interrupted download:** run it again and it continues.
 
 ## Remove it
 
-1. Close the `llama-server` window.
-2. Delete `%LOCALAPPDATA%\AherinSystems\LocalAI` (or the folder the plan showed) and the desktop shortcut.
-3. Keep or delete the `AherinAI` folder with your work.
+1. Stop everything, as above.
+2. Delete `%LOCALAPPDATA%\PiLocal` and both desktop shortcuts. This also deletes your Pi Roam chats. If the plan showed another folder, delete that too.
+3. Keep or delete the `PiWork` folder with your work.
 4. To remove Pi: `npm uninstall -g @earendil-works/pi-coding-agent`
 
 ## Testing
@@ -83,7 +96,7 @@ The picks follow scores and speeds published by [Hearthscale](https://hearthscal
 pwsh tests/Test-Logic.ps1 -Network
 ```
 
-Every change also gets a full install of the smallest model on Windows, without a graphics card.
+Every change also gets a full install of the smallest model on Windows, without a graphics card, and a chat through Pi Roam in Edge.
 
 ## License
 

@@ -37,16 +37,21 @@ foreach ($m in $Catalog) { foreach ($f in $m.Files) { if ($f.Sha -notmatch '^[0-
 
 # Pi Roam: its own copy of the model settings, and new chats start in the work folder.
 $m = $Catalog | Where-Object { $_.Id -eq 'qwen3.5-0.8b-q8' }
-$roam = (Get-PiModels $m 9931 16384 'abc123' | ConvertFrom-Json).providers.aherin
+$roam = (Get-PiModels $m 9931 16384 'abc123' | ConvertFrom-Json).providers.'this-pc'
 Check 'Roam gets the key itself' $roam.apiKey 'abc123'
-Check 'Pi gets the name of the key' (Get-PiModels $m 9931 16384 | ConvertFrom-Json).providers.aherin.apiKey '$LLAMA_API_KEY'
-$config = Get-RoamConfig 9941 'C:\Users\Jo O''Neil\AherinAI' | ConvertFrom-Json
+Check 'Pi gets the name of the key' (Get-PiModels $m 9931 16384 | ConvertFrom-Json).providers.'this-pc'.apiKey '$LLAMA_API_KEY'
+$config = Get-RoamConfig 9941 'C:\Users\Jo O''Neil\PiWork' | ConvertFrom-Json
 $start = $config.kinds.'pi.sessions.defaults'.value.location
 Check 'Roam port' $config.port 9941
-Check 'Roam start folder' "$($start.kind) $($start.location.folder)" 'folder C:\Users\Jo O''Neil\AherinAI'
+Check 'Roam start folder' "$($start.kind) $($start.location.folder)" 'folder C:\Users\Jo O''Neil\PiWork'
 Check 'Roam start machine' $start.location.machine.thing 'pi.environments.this-device'
 $errors = $null; $null = [Management.Automation.Language.Parser]::ParseInput($Launcher.Replace('@PORT@', '9931'), [ref]$tokens, [ref]$errors)
 Check 'The start script reads as PowerShell' $errors.Count 0
+Check 'No brand in the start script' ($Launcher -match 'aherin') $false
+Check 'No brand in the settings' (((Get-PiModels $m 9931 16384) + (Get-Preset $m '/x' 8)) -match 'aherin') $false
+$icon = Join-Path ([IO.Path]::GetTempPath()) 'pi-test'; [IO.File]::WriteAllBytes("$icon.png", [byte[]](137, 80, 78, 71, 1, 2, 3))
+New-PngIcon "$icon.png" "$icon.ico" 192; $b = [IO.File]::ReadAllBytes("$icon.ico"); Remove-Item "$icon.png", "$icon.ico"
+Check 'Icon file' "$($b.Length) $($b[2]) $($b[6]) $($b[14]) $($b[18]) $($b[22])" '29 1 192 7 22 137'
 Check 'Node pin' ($Node.Sha -match '^[0-9a-f]{64}$') $true
 
 if ($WritePresets) {

@@ -27,11 +27,12 @@ jobs:
         run: |
           $dir = "$env:RUNNER_TEMP\Local AI"
           $env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path
-          foreach ($n in 'Aherin Local AI', 'Aherin Local AI (terminal)') { if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))\$n.lnk")) { throw "No shortcut: $n" } }
-          & "$dir\Start-AherinLocalAI.ps1" -ServerOnly
+          foreach ($n in 'Pi', 'Pi (terminal)') { if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))\$n.lnk")) { throw "No shortcut: $n" } }
+          if (-not (Test-Path "$dir\pi.ico")) { throw 'No Pi icon' }
+          & "$dir\Start-Pi.ps1" -ServerOnly
           $env:LLAMA_API_KEY = Get-Content "$dir\api-key.txt"
           $env:PI_CODING_AGENT_DIR = "$dir\pi"
-          $answer = '' | pi --model aherin/qwen3.5-0.8b-q8 -p 'Reply with the word ready.' | Out-String
+          $answer = '' | pi --model this-pc/qwen3.5-0.8b-q8 -p 'Reply with the word ready.' | Out-String
           "Pi said: $answer"
           if (-not $answer.Trim()) { throw 'Pi gave no answer' }
       - name: Pi Roam answers in Edge
@@ -40,10 +41,10 @@ jobs:
           $dir = "$env:RUNNER_TEMP\Local AI"; $test = New-Item -ItemType Directory "$env:RUNNER_TEMP\browser"
           Copy-Item tests\roam-chat.mjs $test; Set-Location $test
           cmd /c "npm install --no-audit --no-fund playwright-core@1 2>&1"
-          $link = powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\Start-AherinLocalAI.ps1" -ShowLink | Select-Object -Last 1
+          $link = powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\Start-Pi.ps1" -ShowLink | Select-Object -Last 1
           if ($link -notmatch '^http://127\.0\.0\.1:99\d\d/') { throw 'No sign-in link' }
           node roam-chat.mjs $link "$test\roam.png"
-          if ($LASTEXITCODE) { Get-Content "$env:LOCALAPPDATA\AherinSystems\Roam\logs\server.log" -Tail 40; exit 1 }
+          if ($LASTEXITCODE) { Get-Content "$env:LOCALAPPDATA\PiLocal\Roam\logs\server.log" -Tail 40; exit 1 }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -57,7 +58,7 @@ jobs:
         shell: powershell
         run: |
           $dir = "$env:RUNNER_TEMP\Local AI"
-          & "$dir\Start-AherinLocalAI.ps1" -Stop
+          & "$dir\Start-Pi.ps1" -Stop
           Start-Sleep 2
           $left = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir) } | ForEach-Object { $_.CommandLine }
           if ($left) { $left; throw 'Something is still running' }

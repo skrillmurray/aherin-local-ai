@@ -408,11 +408,11 @@ function Get-FreeGB([string]$Path) {
 # The usual folder, or the fixed drive with the most room if the model doesn't fit there.
 function Get-TargetDir([double]$NeedGB) {
     if ($InstallDir) { return [IO.Path]::GetFullPath($InstallDir) }
-    $usual = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AherinSystems\LocalAI'
+    $usual = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PiLocal\App'
     if (-not $OnWindows -or (Get-FreeGB $usual) -ge $NeedGB) { return $usual }
     $drive = [IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.DriveType -eq 'Fixed' } |
         Sort-Object AvailableFreeSpace -Descending | Select-Object -First 1
-    return Join-Path $drive.RootDirectory.FullName 'AherinLocalAI'
+    return Join-Path $drive.RootDirectory.FullName 'PiLocal'
 }
 
 # ---------------------------------------------------------------------------- the install -----
@@ -558,11 +558,11 @@ function Get-ContextSize($M, [double]$Vram) {
 # Pi's description of the model. It lives in a settings folder of its own, so an existing Pi keeps its setup.
 # Pi reads the key from the environment; Pi Roam runs in the background and needs the key itself.
 function Get-PiModels($M, [int]$Port, [int]$Context, [string]$Key = '$LLAMA_API_KEY') {
-    $entry = @{ id = $M.Id; name = "$($M.Name) (this PC)"; input = @('text'); contextWindow = $Context; maxTokens = [int]($Context / 2)
+    $entry = @{ id = $M.Id; name = $M.Name; input = @('text'); contextWindow = $Context; maxTokens = [int]($Context / 2)
                 cost = @{ input = 0; output = 0; cacheRead = 0; cacheWrite = 0 }
                 compat = @{ supportsStore = $false; supportsDeveloperRole = $false; supportsReasoningEffort = $false; maxTokensField = 'max_tokens' } }
     if ($M.Family -ne 'muse') { $entry.reasoning = $true; $entry.compat.thinkingFormat = 'qwen-chat-template' }
-    return @{ providers = @{ aherin = @{ baseUrl = "http://127.0.0.1:$Port/v1"; api = 'openai-completions'; apiKey = $Key; models = @($entry) } } } | ConvertTo-Json -Depth 8
+    return @{ providers = @{ 'this-pc' = @{ baseUrl = "http://127.0.0.1:$Port/v1"; api = 'openai-completions'; apiKey = $Key; models = @($entry) } } } | ConvertTo-Json -Depth 8
 }
 
 # Pi Roam's own settings: its port, and new chats start in the work folder.
@@ -602,7 +602,7 @@ function Get-Preset($M, [string]$Folder, [double]$Vram) {
         }
     }
     return @"
-; Written by Aherin Systems Local AI Deployment.
+; Written by the installer. Running it again replaces this file.
 version = 1
 
 [$($M.Id)]
@@ -619,7 +619,7 @@ $($set -join "`n")
 
 # Starts the server if needed, then Pi Roam or Pi. The desktop shortcuts run this.
 $Launcher = @'
-# Aherin Systems - starts the local AI server and opens Pi Roam in the browser.
+# Starts the local AI server and opens Pi Roam in the browser.
 #   -Terminal    open Pi in this window instead        -ShowLink    print the sign-in link, don't open it
 #   -ServerOnly  start the AI server only              -Stop        stop the AI server and Pi Roam
 param([switch]$Terminal, [switch]$ShowLink, [switch]$ServerOnly, [switch]$Stop)
@@ -635,14 +635,14 @@ $ErrorActionPreference = 'Stop'
 $env:LLAMA_API_KEY = [IO.File]::ReadAllText("$dir\api-key.txt").Trim()
 function Test-Up { try { return @((Invoke-RestMethod "http://127.0.0.1:$port/v1/models" -TimeoutSec 3 -Headers @{ Authorization = "Bearer $env:LLAMA_API_KEY" }).data | ForEach-Object { $_.id }) -contains $model } catch { return $false } }
 if (-not (Test-Up)) {
-    Write-Host 'Aherin Systems: starting the local AI server...' -ForegroundColor Cyan
+    Write-Host 'Starting the local AI server...' -ForegroundColor Cyan
     Start-Process -FilePath $llama -WindowStyle Minimized -WorkingDirectory $dir -ArgumentList "--host 127.0.0.1 --port $port --models-preset `"$dir\models.ini`""
     for ($i = 0; $i -lt 60 -and -not (Test-Up); $i++) { Start-Sleep 1 }
     if (-not (Test-Up)) { Write-Host 'The server did not start. Look at its window in the taskbar for the reason.' -ForegroundColor Yellow; if (-not ($ServerOnly -or $ShowLink)) { Read-Host 'Press Enter to close' }; exit 1 }
 }
 if ($ServerOnly) { exit 0 }
 if ($node -and -not $Terminal) {
-    Write-Host 'Aherin Systems: opening Pi Roam...' -ForegroundColor Cyan
+    Write-Host 'Opening Pi...' -ForegroundColor Cyan
     $ErrorActionPreference = 'Continue'   # Pi Roam writes notes to the error stream
     $said = @(& $node $roam login --link --dir $roamData 2>&1 | ForEach-Object { "$_" }) -join "`n"
     $ErrorActionPreference = 'Stop'
@@ -655,10 +655,17 @@ if ($node -and -not $Terminal) {
 }
 $env:PI_CODING_AGENT_DIR = "$dir\pi"
 Write-Host 'Pi can run commands and change files in this folder without asking first.' -ForegroundColor DarkGray
-pi --model "aherin/$model"
+pi --model "this-pc/$model"
 '@
 
-function New-DesktopShortcut([string]$Name, [string]$Script, [string]$WorkDir, [string]$Option) {
+# Wraps one PNG picture as a Windows icon file.
+function New-PngIcon([string]$Png, [string]$Ico, [int]$Side) {
+    $data = [IO.File]::ReadAllBytes($Png)
+    $head = [byte[]](0, 0, 1, 0, 1, 0, $Side, $Side, 0, 0, 1, 0, 32, 0) + [BitConverter]::GetBytes([int]$data.Length) + [BitConverter]::GetBytes([int]22)
+    [IO.File]::WriteAllBytes($Ico, [byte[]]($head + $data))
+}
+
+function New-DesktopShortcut([string]$Name, [string]$Script, [string]$WorkDir, [string]$Icon, [string]$Option) {
     $shell = New-Object -ComObject WScript.Shell
     $link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) "$Name.lnk"))
     $stay = ''; if ($Option) { $stay = '-NoExit ' }
@@ -666,7 +673,8 @@ function New-DesktopShortcut([string]$Name, [string]$Script, [string]$WorkDir, [
     $wt = Get-Command wt.exe -ErrorAction SilentlyContinue
     if ($wt) { $link.TargetPath = $wt.Source; $link.Arguments = "-d `"$WorkDir`" powershell.exe $args5" }
     else { $link.TargetPath = 'powershell.exe'; $link.Arguments = $args5 }
-    $link.WorkingDirectory = $WorkDir; $link.Description = 'Aherin Systems Local AI'
+    $link.WorkingDirectory = $WorkDir; $link.Description = 'Pi, with a model on this PC'
+    if (Test-Path -LiteralPath $Icon) { $link.IconLocation = "$Icon,0" }
     $link.Save()
 }
 
@@ -726,7 +734,7 @@ function Invoke-Deployment {
         $t = Join-Path $modelDir (Split-Path $f.Path -Leaf); $have += [Math]::Max((Get-OpenLength $t), (Get-OpenLength "$t.part")) / 1GB
     }
     $free = Get-FreeGB $dir
-    $work = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AherinAI'
+    $work = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'PiWork'
     $engine = @(Get-EngineOrder $sys.Gpus $sys.VramGB)
     $hasPi = [bool](Get-Command pi -ErrorAction SilentlyContinue)
 
@@ -737,7 +745,7 @@ function Invoke-Deployment {
     if ($engine[0] -eq 'vulkan' -and $sys.Gpus[0].Name -match 'NVIDIA') { Caution 'Your NVIDIA driver is old. Update it and run this again for more speed.' }
     if ($hasPi) { Row 'Agent' 'Pi is already installed' } else { Row 'Agent' 'Install Pi with the official pi.dev script (it may offer Node.js and Git)' }
     Row 'Web page' "Pi Roam $RoamVersion, with its own copy of Node.js. Early on Windows, so Pi in a terminal is there too."
-    Row 'Shortcuts' '"Aherin Local AI" and "Aherin Local AI (terminal)" on the desktop'
+    Row 'Shortcuts' '"Pi" and "Pi (terminal)" on the desktop'
     Row 'Work folder' $work
     Row 'Network' 'This PC only, protected by a random key.'
     if ($OnWindows -and $free -lt ($sizeGB - $have + 7)) {
@@ -749,7 +757,7 @@ function Invoke-Deployment {
     Section 4 'Installing'
     New-Item -ItemType Directory -Force -Path $modelDir, $work | Out-Null
     # Stop what an earlier run of this script started, so its files and settings can change.
-    $start = Join-Path $dir 'Start-AherinLocalAI.ps1'
+    $start = Join-Path $dir 'Start-Pi.ps1'
     if ((Test-Path -LiteralPath $start) -and [IO.File]::ReadAllText($start).Contains('[switch]$Stop')) { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $start -Stop | Out-Null }
     Get-Process llama-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Join-Path $dir 'engine')) } | Stop-Process -Force
     $llama = Install-Engine $dir $engine
@@ -768,7 +776,7 @@ function Invoke-Deployment {
     New-Item -ItemType Directory -Force -Path (Join-Path $dir 'pi') | Out-Null
     Write-Text (Join-Path $dir 'pi\models.json') (Get-PiModels $pick $port $context)
     # Always in the user's own profile: Pi Roam keeps chats and keys here.
-    $roamData = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AherinSystems\Roam'; $nodeExe = ''; $roamScript = ''
+    $roamData = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PiLocal\Roam'; $nodeExe = ''; $roamScript = ''
     if ($roam) {
         $nodeExe = $roam.Node; $roamScript = $roam.Script
         New-Item -ItemType Directory -Force -Path $roamData | Out-Null
@@ -779,8 +787,13 @@ function Invoke-Deployment {
         Replace('@NODE@', $nodeExe.Replace("'", "''")).Replace('@ROAMDATA@', $roamData.Replace("'", "''")).Replace('@ROAM@', $roamScript.Replace("'", "''"))
     # With its marker: Windows PowerShell misreads names like "Jose" with an accent without it.
     [IO.File]::WriteAllText($start, $text, (New-Object Text.UTF8Encoding $true))
-    New-DesktopShortcut 'Aherin Local AI' $start $work ''
-    New-DesktopShortcut 'Aherin Local AI (terminal)' $start $work '-Terminal'
+    $icon = Join-Path $dir 'pi.ico'
+    if ($roam) {
+        # The icon only decorates, so a missing picture is no reason to stop.
+        try { New-PngIcon (Join-Path $dir "roam-$RoamVersion\node_modules\@earendil-works\pi-roam\src\web\public\icons\icon-192.png") $icon 192 } catch { Write-Verbose $_.Exception.Message }
+    }
+    New-DesktopShortcut 'Pi' $start $work $icon ''
+    New-DesktopShortcut 'Pi (terminal)' $start $work $icon '-Terminal'
     Ok 'Settings and desktop shortcuts written'
 
     Section 5 'First light'
@@ -804,7 +817,7 @@ function Invoke-Deployment {
     }
 
     Say
-    Say ('  ' + (Paint 'ONLINE' $Good -Bold) + (Paint '  Open "Aherin Local AI" on your desktop to start.' $White))
+    Say ('  ' + (Paint 'ONLINE' $Good -Bold) + (Paint '  Open "Pi" on your desktop to start.' $White))
     Say ('  ' + (Paint 'Try: "Make a web page with a bouncing DVD logo and open it."' $Ice))
     Say ('  ' + (Paint "Pi can run commands and change files without asking. It starts in $work." $Warn))
     Say ('  ' + (Paint 'To free the graphics card right away, close the llama-server window in the taskbar.' $Dim))
